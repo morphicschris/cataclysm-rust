@@ -160,6 +160,11 @@ pub struct Gun {
     pub use_burst_fire_time: f32,
     pub use_burst_wait_time: f32,
     pub burst_state: u32,
+    /// The gun is turning towards its target (`gunOrientGimbleGun` starts its turning sound,
+    /// `gimblehandle` +0x6c, while it does not yet point at it, and stops it once it does).
+    /// Not saved: the sound starts again as the gun next turns.
+    #[serde(skip)]
+    pub turning: bool,
 }
 
 /// Per-type ship state kept in `ShipSpecifics` (+0x638 onwards) by the combat code.

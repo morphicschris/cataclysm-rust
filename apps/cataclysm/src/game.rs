@@ -3291,6 +3291,9 @@ impl Game {
                 let ships = self.world.render_list_ships();
                 let run = self.world.mission_run();
                 let hs = |id: ShipId| run.map_or(0, |r| r.game.hyper.hs_state(id));
+                let size = self.size();
+                let world = &self.world;
+                let circle = move |id: ShipId| Game::screen_pos(world, size, id).map(|(x, y, r)| (x as f32, y as f32, r as f32));
                 let u = self.world.universe();
                 let cx = crate::ship_audio::Context {
                     ships: &ships,
@@ -3298,6 +3301,7 @@ impl Game {
                     single_player: u.single_player,
                     mission: u.base.options.mission.max(0) as u32,
                     hs_state: &hs,
+                    circle: &circle,
                 };
                 a.ship_loops(u, &cx);
             }

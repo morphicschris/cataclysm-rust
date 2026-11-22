@@ -5,9 +5,10 @@
 //! the EMP and flicker loops, and the hyperspace sound, placed, levelled and filtered from the
 //! camera. The rest of the function (the music level) is in `hwc_audio`.
 //!
-//! Not modelled here: the overlap with nearer ships (`rndComputeOverlap`, coverage 0, as in the
-//! rest of the sound code), the gun gimbal and burst loops (guns play their shots), and the
-//! derelicts' ambience, which Cataclysm never starts.
+//! It also keeps the turning guns' sounds (started and stopped as `gunOrientGimbleGun` turns
+//! them) and the burst-fire loops levelled, and quietens ships behind nearer ones on screen
+//! (`rndComputeOverlap`). The derelicts' ambience and the Advance Support Frigate's loop are
+//! never started in Cataclysm, so they stay silent here too.
 
 use hwc_audio::system::ShipSounds;
 use hwc_audio::SoundSystem;
@@ -15,6 +16,11 @@ use hwc_math::Vector;
 
 /// No voice (`mixer::NO_HANDLE`).
 const NO_HANDLE: i32 = -1;
+/// Distance-table row offsets of the gun shot (and burst) and gun turning sounds.
+const GUN_SHOT: usize = 24;
+const GUN_MOVE: usize = 44;
+/// Ships whose burst loops are heard at once, at most.
+const MAX_BURSTS: usize = 4;
 use hwc_sim::object::ShipId;
 use hwc_sim::statics::{ShipClass, ShipType};
 use hwc_sim::Universe;
@@ -40,6 +46,44 @@ pub struct Context<'a> {
     pub mission: u32,
     /// A ship's single-player hyperspace state (`hsState`: 3 slicing in, 4 slicing out).
     pub hs_state: &'a dyn Fn(ShipId) -> u32,
+    /// A ship's selection circle on screen, in pixels (centre and radius), when it is drawn.
+    pub circle: &'a dyn Fn(ShipId) -> Option<(f32, f32, f32)>,
+}
+
+/// `rndComputeOverlap` (0x575d30): how much of the ship's screen box (its selection circle's,
+/// scaled by `factor`) the ships drawn over it (nearer, earlier in [`Context::ships`]) cover, 0..1.
+/// A capital ship counts only capital ships over it. The boxes are compared by their perimeters,
+/// as in the original.
+fn coverage(u: &Universe, cx: &Context, index: usize, class: usize, factor: f32) -> f32 {
+    let id = cx.ships[index];
+    let Some((x, y, r)) = (cx.circle)(id) else { return 0.0 };
+    let rect = |x: f32, y: f32, r: f32| {
+        let r = r * factor;
+        [(x - r).round() as i32, (y - r).round() as i32, (x + r).round() as i32, (y + r).round() as i32]
+    };
+    let a = rect(x, y, r);
+    let perim = 2 * (a[2] - a[0]) + 2 * (a[3] - a[1]);
+    if perim <= 0 {
+        return 0.0;
+    }
+    let mut overlap = 0.0f32;
+    for &other in cx.ships[..index].iter().rev() {
+        let Some(o) = u.ship(other) else { continue };
+        let oc = u.statics.ship(o.ship_type).and_then(|st| st.ship_class).map_or(0, |c| c.index());
+        if class <= 4 && oc > 4 {
+            continue;
+        }
+        let Some((ox, oy, or)) = (cx.circle)(other) else { continue };
+        let b = rect(ox, oy, or);
+        let c = [a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])];
+        let (w, h) = (c[2] - c[0], c[3] - c[1]);
+        let area = if w <= 0 || h <= 0 { 0 } else { 2 * w + 2 * h };
+        overlap += area as f32 / perim as f32;
+        if overlap >= 1.0 {
+            return 1.0;
+        }
+    }
+    overlap
 }
 
 /// Round to nearest, ties to even (the original's magic-number rounding).
@@ -65,7 +109,8 @@ pub fn update(sys: &mut SoundSystem, sounds: &mut std::collections::HashMap<Ship
             stop_all(sys, &mut s);
         }
     }
-    for &id in cx.ships {
+    let mut bursts = 0usize;
+    for (index, &id) in cx.ships.iter().enumerate() {
         let Some(s) = u.ship(id) else { continue };
         let Some(st) = u.statics.ship(s.ship_type) else { continue };
         let mut class = st.ship_class.map_or(0, |c| c.index());
@@ -81,6 +126,8 @@ pub fn update(sys: &mut SoundSystem, sounds: &mut std::collections::HashMap<Ship
         let p = s.posinfo.position;
         let pos = [p.x, p.y, p.z];
         let dist = sys.listener.distance(pos);
+        let factor = if strike(class) { 5.0 } else if corvette { 2.2 } else { 0.4 };
+        let cov = coverage(u, cx, index, class, factor);
         let snd = sounds.entry(id).or_default();
         // The engine limit: five strike craft, three capital ships (motherships always).
         if (numships >= MAX_STRIKE_ENGINES && (strike(class) || corvette)) || (numcaps >= MAX_CAPITAL_ENGINES && class != 0) {
@@ -89,6 +136,7 @@ pub fn update(sys: &mut SoundSystem, sounds: &mut std::collections::HashMap<Ship
                 stop(sys, h, 0.0);
             }
             if !matches!(t, ShipType::sSentinel | ShipType::bSentinel) {
+                burst(sys, snd, u, id, dist, pos, cov, &mut bursts);
                 continue;
             }
         } else if !sys.row_in_range(class, dist) {
@@ -111,10 +159,10 @@ pub fn update(sys: &mut SoundSystem, sounds: &mut std::collections::HashMap<Ship
                 velocity = if velocity > 0.01 { 500.0 } else { 0.0 };
             }
             if strike(class) {
-                vol = round(f32::from(vol));
+                vol = round((1.0 - cov) * f32::from(vol));
                 velratio = tw.fighter_pitch.0.min(tw.fighter_pitch.1);
             } else if corvette {
-                vol = round(f32::from(vol));
+                vol = round((1.0 - cov) * f32::from(vol));
                 velratio = tw.corvette_pitch.0.min(tw.corvette_pitch.1);
             }
             let plays = if snd.engine_state == 2 {
@@ -168,7 +216,101 @@ pub fn update(sys: &mut SoundSystem, sounds: &mut std::collections::HashMap<Ship
                 }
             }
         }
-        other_sounds(sys, snd, u, id, class, dist, pos, cx, &tw, now, &mut fields, &mut flickers, &mut hypers);
+        let pan = other_sounds(sys, snd, u, id, class, dist, pos, cov, cx, &tw, now, &mut fields, &mut flickers, &mut hypers);
+        gimbals(sys, snd, u, id, dist, pos, pan, cov);
+        burst(sys, snd, u, id, dist, pos, cov, &mut bursts);
+    }
+}
+
+/// The turning guns' sounds (B7): started while a gun turns towards its target and stopped once
+/// it points at it (`gunOrientGimbleGun`), and kept levelled from the first gun's sound row.
+#[allow(clippy::too_many_arguments)]
+fn gimbals(sys: &mut SoundSystem, snd: &mut ShipSounds, u: &Universe, id: ShipId, dist: f32, pos: [f32; 3], pan: i16, cov: f32) {
+    let s = u.ship(id).expect("ship");
+    let Some(st) = u.statics.ship(s.ship_type) else { return };
+    let Some(statics) = st.guns.as_ref() else { return };
+    for (gi, (g, gs)) in s.guns.iter().zip(statics.iter()).enumerate().take(snd.gimbals.len()) {
+        if g.turning {
+            if snd.gimbals[gi] == NO_HANDLE {
+                let emitter = hwc_audio::system::Emitter {
+                    position: pos,
+                    radius: st.header.coll.coll_sphere_size,
+                    ship_class: st.ship_class.map_or(0, |c| c.index()),
+                    ship_type: s.ship_type.index(),
+                    gun_sound_type: hwc_sim::gun::bullet_type(g, gs) as usize,
+                    coverage: cov,
+                    is_ship: true,
+                    visible: true,
+                };
+                let mut tmp = ShipSounds { gun: snd.gun, ..Default::default() };
+                snd.gimbals[gi] = sys.play_event(Some(&emitter), hwc_audio::system::event::GUN_MOVE, &mut tmp);
+            }
+        } else {
+            stop(sys, &mut snd.gimbals[gi], 0.0);
+        }
+    }
+    let Some((g0, gs0)) = s.guns.first().zip(statics.first()) else { return };
+    let row = hwc_sim::gun::static_bullet_type(gs0, false) as usize + GUN_MOVE;
+    let _ = g0;
+    if !sys.row_in_range(row, dist) {
+        for h in snd.gimbals.iter_mut() {
+            stop(sys, h, 0.0);
+        }
+        return;
+    }
+    let (v, eq) = sys.row_volume(row, dist);
+    let vol = round(f32::from(v) * (1.0 - cov));
+    if vol <= 0 {
+        return;
+    }
+    for &h in snd.gimbals.iter() {
+        if h != NO_HANDLE && !sys.is_over(h) {
+            sys.retune(h, vol, pan, eq.as_ref());
+        }
+    }
+}
+
+/// The burst-fire loop (B8): at most four ships' are heard; each keeps playing while the ship
+/// fires (started again if it ran out) and stops when it leaves the range, the ship breaks
+/// off (`aistateattack` 3), or its gun has not fired for two seconds (the original stops it
+/// from the command layer as attacks end, `soundEventBurstStop`).
+#[allow(clippy::too_many_arguments)]
+fn burst(sys: &mut SoundSystem, snd: &mut ShipSounds, u: &Universe, id: ShipId, dist: f32, pos: [f32; 3], cov: f32, bursts: &mut usize) {
+    if !snd.burst_firing {
+        return;
+    }
+    let s = u.ship(id).expect("ship");
+    let Some(st) = u.statics.ship(s.ship_type) else { return };
+    let gi = snd.burst_gun;
+    let Some((g, gs)) = s.guns.get(gi).zip(st.guns.as_ref().and_then(|v| v.get(gi))) else {
+        sys.stop_burst(snd);
+        return;
+    };
+    *bursts += 1;
+    let gst = hwc_sim::gun::static_bullet_type(gs, false) as usize;
+    let quiet = u.total_time_elapsed - g.last_time_fired > 2.0;
+    if *bursts > MAX_BURSTS || !sys.row_in_range(gst + GUN_SHOT, dist) {
+        stop(sys, &mut snd.burst, 0.0);
+        return;
+    }
+    if s.ai_state_attack == 3 || quiet {
+        sys.stop_burst(snd);
+        return;
+    }
+    let pan = sys.listener.pan_angle(pos, st.header.coll.coll_sphere_size, dist);
+    let (v, eq) = sys.row_volume(gst + GUN_SHOT, dist);
+    let vol = round(f32::from(v) * (1.0 - cov * 0.5));
+    if sys.is_over(snd.burst) {
+        if vol > 0 {
+            let special = match s.ship_type.index() {
+                7 | 0x29 => Some(1),
+                0x85 => Some(0),
+                _ => None,
+            };
+            snd.burst = sys.play_burst(hwc_sim::gun::bullet_type(g, gs) as usize, special, vol, eq.as_ref(), pan);
+        }
+    } else {
+        sys.retune(snd.burst, vol, pan, eq.as_ref());
     }
 }
 
@@ -179,9 +321,13 @@ pub fn stop_all(sys: &mut SoundSystem, s: &mut ShipSounds) {
     for h in [&mut s.engine, &mut s.special, &mut s.ambient, &mut s.damage, &mut s.random, &mut s.gun, &mut s.hyperspace] {
         stop(sys, h, 0.0);
     }
+    for h in s.gimbals.iter_mut() {
+        stop(sys, h, 0.0);
+    }
 }
 
-/// The ambience, the special loop, the second loop and the hyperspace sound (B5..B6).
+/// The ambience, the special loop, the second loop and the hyperspace sound (B5..B6). Returns
+/// the pan the turning guns are levelled with.
 #[allow(clippy::too_many_arguments)]
 fn other_sounds(
     sys: &mut SoundSystem,
@@ -191,13 +337,14 @@ fn other_sounds(
     class: usize,
     dist: f32,
     pos: [f32; 3],
+    cov: f32,
     cx: &Context,
     tw: &hwc_audio::tables::Tweaks,
     now: f32,
     fields: &mut usize,
     flickers: &mut usize,
     hypers: &mut usize,
-) {
+) -> i16 {
     let s = u.ship(id).expect("ship");
     let st = u.statics.ship(s.ship_type).expect("statics");
     let t = s.ship_type;
@@ -209,10 +356,10 @@ fn other_sounds(
         for h in [&mut snd.ambient, &mut snd.damage, &mut snd.random, &mut snd.hyperspace, &mut snd.special] {
             stop(sys, h, 0.0);
         }
-        return;
+        return pan;
     }
     let (v0, eq0) = sys.row_volume(amb_row, dist);
-    let mut vol = round(f32::from(v0));
+    let mut vol = round(f32::from(v0) * (1.0 - cov));
     let mut eq = eq0;
     let mut ambient_on = true;
     let ss = hwc_sim::sound_state::of(u, id);
@@ -408,4 +555,5 @@ fn other_sounds(
         }
     }
     let _ = (cx.mission, Vector::ZERO);
+    pan
 }

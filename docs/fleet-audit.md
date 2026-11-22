@@ -152,10 +152,15 @@ The last three, same pass:
   heard by their orders, the engine-upgrade sound, the doppler), the ambience by health
   (construction and retrofit sounds), the random ambience, the special loops of the Mimic, Leech,
   rammer, workers, sentinel fields, Siege Cannon, cloakers, gravity wells, salvage corvettes,
-  slipgates, crystals and the Nomad Moon, the EMP and flicker loops and the hyperspace sounds. Not
-  modelled: the overlap with nearer ships (`rndComputeOverlap`; coverage is 0 throughout the sound
-  code), the gun gimbal and burst loops, the dRKO's and the Advance Support Frigate's loops (state
-  not identified / never started in the original). Test `audio::ship_loop_tests::ships_play_their_engines`.
+  slipgates, crystals and the Nomad Moon, the EMP and flicker loops and the hyperspace sounds; the
+  turning guns' sounds (`gunOrientGimbleGun` turns them on and off, `Gun.turning`); the burst-fire
+  and ion-beam loops (bullet creation picks the shot or the loop; the loop stops two seconds after
+  the gun last fired, standing in for the command layer's `soundEventBurstStop` calls); and the
+  overlap with nearer ships on screen (`rndComputeOverlap`). The Advance Support Frigate's loop is
+  never started in Cataclysm. Tests `audio::ship_loop_tests` (engines, turning guns and beams).
+- Found while doing the sounds, not ported: the dRKO's whole behaviour (`RKOHouseKeep` 0x5bec00 and
+  the `RKO*` functions: finding, approaching and consuming ships, the safe locations KAS asks for),
+  so it has no consuming loop sound either.
 
 Checked and not gaps: `tacticsShipDied` and the retaliation list (`AttackMemory`, 0xa07f00) are
 never filled in Cataclysm, so there is nothing to port. HW1's evasive retreat in

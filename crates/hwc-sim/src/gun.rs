@@ -48,6 +48,7 @@ pub fn init_guns(stat: &ShipStaticInfo) -> Vec<Gun> {
                 use_burst_fire_time: 0.0,
                 use_burst_wait_time: 0.0,
                 burst_state: 0,
+                turning: false,
             };
             match gs.gun_type {
                 Some(GunType::NewGimble) => {
@@ -246,6 +247,18 @@ pub fn orient_gimble(u: &mut Universe, id: ShipId, gi: usize, target: ShipId) ->
 
 /// [`orient_gimble`] on what the gun reads of its target.
 fn orient_gimble_at(u: &mut Universe, id: ShipId, gi: usize, t: &crate::target::Target) -> bool {
+    let gimbal = u.ships.get(id).and_then(|s| u.statics.ship(s.ship_type)).and_then(|st| gun_static(st, gi)).is_some_and(|gs| matches!(gs.gun_type, Some(GunType::Gimble) | Some(GunType::NewGimble)));
+    let on = orient_gimble_inner(u, id, gi, t);
+    // The turning sound: on until the gun points at the target.
+    if gimbal {
+        if let Some(g) = u.ships.get_mut(id).and_then(|s| s.guns.get_mut(gi)) {
+            g.turning = !on;
+        }
+    }
+    on
+}
+
+fn orient_gimble_inner(u: &mut Universe, id: ShipId, gi: usize, t: &crate::target::Target) -> bool {
     let statics = u.statics.clone();
     let dt = u.phys_time_elapsed;
     let below = u.tweaks.combat.dont_use_velocity_pred_if_below;

@@ -642,9 +642,27 @@ impl Audio {
                         gun_sound_type: hwc_sim::gun::bullet_type(g, gs) as usize,
                         ..Default::default()
                     };
+                    // Bullet creation (0x487120): a gun without bursts plays its shot, or its
+                    // looped sound for ion beams (none for the 0x13 sound type); a burst-fire gun
+                    // starts its loop unless the ship's loop already plays.
                     let slot = self.ships.entry(*ship).or_default();
-                    self.system
-                        .play_event(Some(&emitter), event::GUN_SHOT, slot);
+                    let ev = if gs.burst_fire_time == 0.0 {
+                        if g.level == hwc_sim::bullet::weapon::ION {
+                            Some(event::GUN_FIRE_LOOPED)
+                        } else if emitter.gun_sound_type == 0x13 {
+                            None
+                        } else {
+                            Some(event::GUN_SHOT)
+                        }
+                    } else {
+                        (!slot.burst_firing).then_some(event::GUN_FIRE_LOOPED)
+                    };
+                    if let Some(ev) = ev {
+                        if ev == event::GUN_FIRE_LOOPED && !slot.burst_firing {
+                            slot.burst_gun = *gun;
+                        }
+                        self.system.play_event(Some(&emitter), ev, slot);
+                    }
                 }
                 SimEvent::BulletHit { .. } if !stand_ins => {}
                 SimEvent::BulletHit {
@@ -975,7 +993,8 @@ mod ship_loop_tests {
             let p = u.ship(ids[0]).unwrap().posinfo.position;
             audio.game_update([p.x - 1500.0, p.y - 1500.0, p.z + 600.0], [p.x, p.y, p.z], true, u);
             let hs = |_: ShipId| 0u32;
-            let cx = crate::ship_audio::Context { ships: &ids, local: 0, single_player: false, mission: 0, hs_state: &hs };
+            let circle = |_: ShipId| None;
+            let cx = crate::ship_audio::Context { ships: &ids, local: 0, single_player: false, mission: 0, hs_state: &hs, circle: &circle };
             audio.ship_loops(u, &cx);
             for (i, id) in ids.iter().enumerate() {
                 heard[i] |= audio.ships.get(id).is_some_and(|s| s.engine >= 0);
@@ -986,5 +1005,51 @@ mod ship_loop_tests {
         assert!(heard[0], "the destroyer's engine plays while it moves");
         assert!(heard[1], "the acolyte's engine plays while it moves");
         assert!(ambience, "and the destroyer's ambience");
+    }
+
+    /// The guns' sounds as ships fight: a turret turning towards its target plays its turning
+    /// sound (`gunOrientGimbleGun`), and an ion beam starts its looped sound (bullet creation).
+    #[test]
+    fn turning_guns_and_beams_are_heard() {
+        let Some(Ok(g)) = GameData::from_env() else {
+            eprintln!("skipped: no game data");
+            return;
+        };
+        let src = hwc_sim::mission::GameDataSource(&g);
+        let statics = std::sync::Arc::new(StaticWorld::load_from(&src, LoadOptions::default()));
+        let tweaks = hwc_sim::SimTweaks::load(&src);
+        let Ok(mut audio) = Audio::open(g, false) else {
+            eprintln!("skipped: no sound data");
+            return;
+        };
+        audio.set_in_game(true);
+        let spawns = vec![
+            Spawn { ship_type: ShipType::sDestroyer, player: 0, position: Vector::new(0.0, 0.0, 0.0) },
+            Spawn { ship_type: ShipType::sMultiBeamFrigate, player: 0, position: Vector::new(0.0, 800.0, 0.0) },
+            Spawn { ship_type: ShipType::tResourceCollector, player: 1, position: Vector::new(-1500.0, 2500.0, 600.0) },
+        ];
+        let orders = vec![(2, Order::Attack { ships: vec![0, 1], targets: vec![2] })];
+        let sc = Scenario { name: "guns", players: vec![ShipRace::Somtaaw, ShipRace::Taiidan], spawns, orders, resources: Vec::new(), resource_units: Vec::new() };
+        let mut run = Run::new(statics, tweaks, sc).unwrap();
+        let ids = run.ids.clone();
+        let (mut turning, mut beam) = (false, false);
+        for _ in 0..16 * 30 {
+            if let Some(t) = run.universe.ships.get_mut(ids[2]) {
+                t.health = t.health.max(1.0e6);
+            }
+            run.step();
+            let u = &run.universe;
+            audio.sim_events(u, false);
+            audio.game_update([150.0, -250.0, 120.0], [0.0, 0.0, 0.0], true, u);
+            let hs = |_: ShipId| 0u32;
+            let circle = |_: ShipId| None;
+            let cx = crate::ship_audio::Context { ships: &ids, local: 0, single_player: false, mission: 0, hs_state: &hs, circle: &circle };
+            audio.ship_loops(u, &cx);
+            turning |= ids.iter().any(|id| audio.ships.get(id).is_some_and(|s| s.gimbals.iter().any(|&h| h >= 0)));
+            beam |= ids.iter().any(|id| audio.ships.get(id).is_some_and(|s| s.burst_firing));
+        }
+        println!("turning sound {turning}, beam loop {beam}");
+        assert!(turning, "a turning gun was heard");
+        assert!(beam, "a beam's loop was heard");
     }
 }

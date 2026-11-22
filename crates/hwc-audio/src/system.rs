@@ -169,6 +169,8 @@ pub struct ShipSounds {
     pub gate_state: i32,
     /// The gun whose burst loop plays (`SOUNDEVENT.gun`).
     pub burst_gun: usize,
+    /// Each gun's turning sound (`gun->gimblehandle`).
+    pub gimbals: [i32; 16],
 }
 
 impl Default for ShipSounds {
@@ -189,6 +191,7 @@ impl Default for ShipSounds {
             last_ambient: -1,
             gate_state: 0,
             burst_gun: 0,
+            gimbals: [NO_HANDLE; 16],
         }
     }
 }
