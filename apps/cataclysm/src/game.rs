@@ -162,6 +162,8 @@ pub struct Game {
     /// The players we asked for an alliance, with the update the asking runs out at
     /// (`player.AllianceProposals` and `AllianceProposalsTimeout`, 1440 updates).
     alliance_asked: Vec<(usize, u32)>,
+    /// Our attacks halted because their targets went into the fog (sent once each).
+    fog_halted: Vec<Vec<ShipId>>,
     /// The game being recorded (`gpSaveTheRecordedGame`) and the recording played back.
     pub(crate) recording: Option<Recorder>,
     pub(crate) playback: Option<(hwc_sim::orders::Recording, usize)>,
@@ -406,6 +408,7 @@ impl Game {
             local_name: None,
             net: None,
             alliance_asked: Vec::new(),
+            fog_halted: Vec::new(),
             recording: None,
             playback: None,
             end_stats: Vec::new(),
@@ -2175,6 +2178,11 @@ impl Game {
             GameRequest::TransferRus { player, amount } => {
                 self.give(Order::RuTransfer { to: player as u8, amount });
             }
+            GameRequest::DropPlayer { player, drop } => {
+                if let Some(n) = self.net.as_mut() {
+                    n.answer_drop(player, drop);
+                }
+            }
             GameRequest::TraderAccept(_)
             | GameRequest::TraderLeave => {}
         }
@@ -2693,6 +2701,23 @@ impl Game {
         }
     }
 
+    /// `processAttackToDo` in a network game: an attack of ours whose targets have all gone
+    /// into the fog is halted (`clWrapHalt`), once per command.
+    fn halt_attacks_lost_in_fog(&mut self) {
+        let u = self.world.universe();
+        if !u.multiplayer_game || u.fog.grids.iter().all(Option::is_none) {
+            return;
+        }
+        let lost = hwc_sim::command::attacks_lost_in_fog(u, player());
+        self.fog_halted.retain(|s| lost.contains(s));
+        for ships in lost {
+            if !self.fog_halted.contains(&ships) {
+                self.fog_halted.push(ships.clone());
+                self.give(Order::Halt { ships });
+            }
+        }
+    }
+
     /// `allianceFormRequestRecievedCB`: a player asked us. If we asked them first the alliance
     /// forms (our side sends it); otherwise "<name> Asks to form an Alliance".
     fn alliance_requests(&mut self) {
@@ -3168,6 +3193,14 @@ impl Game {
                 self.post(&line);
             }
             self.alliance_requests();
+            self.halt_attacks_lost_in_fog();
+            // The host is asked about a player who keeps the game waiting.
+            if !self.ui.asking_drop_player() {
+                if let Some(p) = self.net.as_mut().and_then(|n| n.drop_question()) {
+                    let name = self.player_name(p);
+                    self.with_host(|ui, host| ui.ask_drop_player(host, p, &name));
+                }
+            }
         }
         let steps = self.world.due_steps(f64::from(dt));
         crate::watchdog::checkpoint("update: simulation steps");

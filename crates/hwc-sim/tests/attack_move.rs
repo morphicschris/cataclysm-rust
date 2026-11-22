@@ -180,3 +180,28 @@ fn computer_salvagers_tow_to_the_mission_depot() {
     let (depot, _, far) = depot_for(true);
     assert_eq!(depot, Some(far), "the mission's depot");
 }
+
+/// The fog-of-war check of `processAttackToDo`: an attack on a ship the player cannot see ends
+/// (as if the target were gone); without fog of war it goes on.
+#[test]
+fn attacks_end_when_the_targets_are_in_the_fog() {
+    let Some(d) = data() else { return };
+    let attacking_after = |fog: bool| {
+        let mut orders = vec![(10, Order::Attack { ships: vec![0], targets: vec![1] })];
+        if fog {
+            orders.insert(0, (0, Order::FogOfWar { player: 0 }));
+        }
+        let spawns = vec![
+            Spawn { ship_type: ShipType::sDestroyer, player: 0, position: Vector::new(0.0, 0.0, 0.0) },
+            Spawn { ship_type: ShipType::tResourceCollector, player: 1, position: Vector::new(60000.0, 0.0, 0.0) },
+        ];
+        let mut run = Run::new(d.statics.clone(), d.tweaks.clone(), scenario("attack_fog", spawns, orders)).unwrap();
+        for _ in 0..40 {
+            run.step();
+        }
+        let u = &run.universe;
+        u.ship(run.ids[0]).and_then(|s| s.command).and_then(|c| u.commands.get(c)).is_some_and(|c| c.order == order::ATTACK)
+    };
+    assert!(attacking_after(false), "without fog the attack goes on");
+    assert!(!attacking_after(true), "a target in the fog ends the attack");
+}

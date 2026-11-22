@@ -318,8 +318,17 @@ fn a_lan_game_over_tcp() {
     println!("host turn {}, client turn {}, desyncs {desyncs:?}", host.game.as_ref().unwrap().lockstep.turn, client.game.as_ref().unwrap().lockstep.turn);
     assert!(desyncs.is_empty());
     assert_eq!(a, b, "host and client end the same");
-    // The client leaves; the host goes on alone.
-    client.leave();
+    // An alliance request is not chat: the client hears it as a request.
+    host.alliance_request(1);
+    let end = Instant::now() + Duration::from_secs(5);
+    while !client.events.iter().any(|e| matches!(e, SessionEvent::AllianceRequest { from: 0 })) && Instant::now() < end {
+        pump(&mut host, &mut client);
+    }
+    assert!(client.events.iter().any(|e| matches!(e, SessionEvent::AllianceRequest { from: 0 })), "{:?}", client.events);
+    assert!(!client.events.iter().any(|e| matches!(e, SessionEvent::GameChat { text, .. } if text.contains("ALLIANCE"))));
+    // The client stops answering and the host drops it (the drop question's "yes"); the host
+    // goes on alone.
+    host.drop_player(1);
     let t0 = host.game.as_ref().unwrap().lockstep.turn;
     let end = Instant::now() + Duration::from_secs(10);
     while host.game.as_ref().unwrap().lockstep.turn < t0 + 50 && Instant::now() < end {

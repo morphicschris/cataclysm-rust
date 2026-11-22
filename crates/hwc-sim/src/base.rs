@@ -56,6 +56,9 @@ pub mod special {
 
 /// `Ship.specialFlags2` (+0x1cc) bits used by docking and building.
 pub mod special2 {
+    /// KAS handed the ship over without control (`SwitchOwner`; the same bit as
+    /// [`NO_SUPPORT_UNITS`], read for a different meaning).
+    pub const KAS_NO_CONTROL: u32 = 0x0010_0000;
     /// KAS flagged the ship to flicker when hit by an EMP (`+0x1cc & 0x4000`).
     pub const KAS_EMP_FLICKER: u32 = 0x0000_4000;
     /// Materialising: health grows while the ship appears (`+0x1cc & 0x80000`).

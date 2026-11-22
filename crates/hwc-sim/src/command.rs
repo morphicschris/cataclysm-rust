@@ -2515,14 +2515,40 @@ fn wingman_track_leader(u: &mut Universe, id: ShipId, leader: ShipId, turn: bool
     }
 }
 
+/// The fog-of-war check at the top of `processAttackToDo`: whether the attackers' player sees
+/// any of the targets (`fowShipVisibleToPlayer`; a crystal always counts, as do mines). When it
+/// sees none, the attack ends as if they were gone, unless the leader is a ship KAS handed over
+/// without control (`specialFlags2 & 0x100000`). In a network game the original sends a halt
+/// instead (`clWrapHalt`, an order from the machine whose fog it is): the front end does that
+/// (see [`attacks_lost_in_fog`]), since another machine's fog must not change this simulation.
+fn attack_targets_seen(u: &Universe, cmd: &CommandToDo) -> bool {
+    let Some(leader) = cmd.selection.first().and_then(|&l| u.ships.get(l)) else { return true };
+    if leader.special_flags2 & crate::base::special2::KAS_NO_CONTROL != 0 {
+        return true;
+    }
+    let player = leader.player;
+    cmd.attack_targets.iter().any(|&t| !t.is_ship() || crate::ships::crystal::is_crystal(u, t) || crate::fow::ship_visible_to_player(u, t, player))
+}
+
+/// In a network game: the local player's attack commands none of whose targets the player can
+/// see any more (the front end halts them, as `processAttackToDo`'s `clWrapHalt` does).
+pub fn attacks_lost_in_fog(u: &Universe, player: usize) -> Vec<Vec<ShipId>> {
+    u.commands
+        .iter()
+        .filter(|c| c.order == order::ATTACK && c.attributes & attr::FORMATION == 0 && !c.attack_targets.is_empty() && !c.selection.is_empty())
+        .filter(|c| u.ships.get(c.selection[0]).is_some_and(|s| s.player == player))
+        .filter(|c| !attack_targets_seen(u, c))
+        .map(|c| c.selection.clone())
+        .collect()
+}
+
 /// `processAttackToDo` (0x43d6d0) for a command that is not a formation. Returns true when
 /// the attack is over (no targets left).
 fn process_attack_to_do(u: &mut Universe, cid: CommandId) -> bool {
     use crate::flightman::{execute, get_random, init, kind};
     use crate::object::{attack_event, attack_situation, tactics};
     let cmd = u.commands.get(cid).expect("command").clone();
-    // (Fog of war: every target counts as visible.)
-    if cmd.attack_targets.is_empty() {
+    if cmd.attack_targets.is_empty() || (!u.multiplayer_game && !attack_targets_seen(u, &cmd)) {
         for &id in &cmd.selection {
             let s = u.ships.ship_mut(id);
             s.holding_pattern_pos = s.posinfo.position;

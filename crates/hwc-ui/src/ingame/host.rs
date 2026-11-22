@@ -492,6 +492,9 @@ pub enum GameRequest {
     TransferRusStart { player: usize },
     /// The amount was entered: give it (`clWrapRUTransfer`).
     TransferRus { player: usize, amount: i32 },
+    /// The drop question's answer for a player who stopped answering (`utyYesDropPlayer`,
+    /// `utyDontDropPlayer`).
+    DropPlayer { player: usize, drop: bool },
     /// A key action the game itself handles (camera, selection, time, sensors...), on press
     /// (`down == true`) or release.
     Action {

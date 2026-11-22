@@ -21,11 +21,18 @@ pub struct NetLink {
     /// Players who asked us for an alliance since the game last looked
     /// (`allianceFormRequestRecievedCB`).
     pub alliance_requests: Vec<usize>,
+    /// Since when the game has waited for each player's packets, and whether the host was
+    /// asked about dropping them (the keep-alive timers, `KEEPALIVE_IAMALIVE_TIMEOUT`).
+    waiting_since: Vec<Option<(std::time::Instant, bool)>>,
 }
+
+/// `KEEPALIVE_IAMALIVE_TIMEOUT`: how long a player may keep the game waiting before the host is
+/// asked whether to drop them.
+const DROP_QUESTION_AFTER: std::time::Duration = std::time::Duration::from_secs(25);
 
 impl NetLink {
     pub fn new(session: Session, names: Vec<String>) -> Self {
-        NetLink { session, mid_turn: 0, names, stalled: None, alliance_requests: Vec::new() }
+        NetLink { session, mid_turn: 0, names, stalled: None, alliance_requests: Vec::new(), waiting_since: Vec::new() }
     }
 
     /// Reads the network (packets, chat, players leaving).
@@ -42,9 +49,20 @@ impl NetLink {
                 if self.stalled.is_none() {
                     self.stalled = Some((std::time::Instant::now(), false));
                 }
+                let waiting = g.lockstep.waiting_on();
+                let n = self.names.len().max(waiting.iter().map(|&p| p + 1).max().unwrap_or(0));
+                self.waiting_since.resize(n, None);
+                for (p, w) in self.waiting_since.iter_mut().enumerate() {
+                    if !waiting.contains(&p) {
+                        *w = None;
+                    } else if w.is_none() {
+                        *w = Some((std::time::Instant::now(), false));
+                    }
+                }
                 return false;
             }
             self.stalled = None;
+            self.waiting_since.iter_mut().for_each(|w| *w = None);
             g.lockstep.begin_turn(u, disguises);
         }
         true
@@ -64,6 +82,29 @@ impl NetLink {
                 }
             }
             self.session.poll();
+        }
+    }
+
+    /// On the host: a player who has kept the game waiting for 25 s and has not been asked
+    /// about yet (`KeepAliveUpdate` -> `utyStartDroppedDialog`).
+    pub fn drop_question(&mut self) -> Option<usize> {
+        if !self.session.is_host() {
+            return None;
+        }
+        let (p, w) = self.waiting_since.iter_mut().enumerate().find(|(_, w)| w.is_some_and(|(t, asked)| !asked && t.elapsed() >= DROP_QUESTION_AFTER))?;
+        if let Some((_, asked)) = w.as_mut() {
+            *asked = true;
+        }
+        Some(p)
+    }
+
+    /// The host's answer: drop the player, or wait for them another 25 s
+    /// (`KeepAliveDontDropPlayerCB` resets the timer).
+    pub fn answer_drop(&mut self, player: usize, drop: bool) {
+        if drop {
+            self.session.drop_player(player);
+        } else if let Some(w) = self.waiting_since.get_mut(player).and_then(Option::as_mut) {
+            *w = (std::time::Instant::now(), false);
         }
     }
 

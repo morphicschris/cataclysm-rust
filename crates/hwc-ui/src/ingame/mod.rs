@@ -83,6 +83,8 @@ pub enum Manager {
     Objectives,
     /// The single-player hyperspace roll call.
     RollCall,
+    /// A player stopped answering: drop them or keep waiting (`Player_Drop`, the host only).
+    PlayerDrop,
 }
 
 /// In-game state the screen callbacks work on (kept in [`Cataclysm::ig`]).
@@ -346,6 +348,18 @@ impl InGameUi {
     pub fn start_ru_transfer(&mut self, host: &dyn GameUiHost, player: usize, name: &str) {
         self.refresh(host);
         gamechat::start_ru_transfer(&mut self.fe, player, name);
+    }
+
+    /// `utyStartDroppedDialog`: asks whether to drop `name`, who stopped answering.
+    pub fn ask_drop_player(&mut self, host: &dyn GameUiHost, player: usize, name: &str) {
+        self.refresh(host);
+        self.fe.game.ig.esc.dropping = Some((player, name.to_string()));
+        open_manager(&mut self.fe, Manager::PlayerDrop);
+    }
+
+    /// Whether the drop question is open.
+    pub fn asking_drop_player(&self) -> bool {
+        self.fe.game.ig.manager == Some(Manager::PlayerDrop)
     }
 
     /// The single-player mission was lost: the escape menu shows "GAME OVER" from now on.
@@ -813,6 +827,7 @@ fn screen_name(fe: &Fe, m: Manager) -> &'static str {
         (Manager::EscMenu, _) => escmenu::screen_for(fe),
         (Manager::Objectives, _) => "Single_Player_Objective",
         (Manager::RollCall, _) => rollcall::SCREEN,
+        (Manager::PlayerDrop, _) => escmenu::PLAYER_DROP,
     }
 }
 

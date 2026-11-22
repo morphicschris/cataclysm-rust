@@ -23,6 +23,27 @@ pub struct State {
     pub objective: Option<usize>,
     /// The name waiting on the overwrite question (`OverwriteGamePopup`).
     pub overwrite: Option<String>,
+    /// The player the drop question is about (`utyPlayerDroppedDisplay`) and their name.
+    pub dropping: Option<(usize, String)>,
+}
+
+/// The drop question's screen (`utyStartDroppedDialog`).
+pub const PLAYER_DROP: &str = "Player_Drop";
+
+/// `utyYesDropPlayer` / `utyDontDropPlayer`: the answer goes to the game and the question
+/// closes.
+fn answer_drop(fe: &mut Fe, drop: bool) {
+    if let Some((player, _)) = fe.game.ig.esc.dropping.take() {
+        fe.game.ig.request(GameRequest::DropPlayer { player, drop });
+    }
+    close_manager(fe);
+}
+
+/// `utyDrawDroppedPlayer`: the name of the player in question, in orange.
+fn draw_dropped_player(fe: &mut Fe, fer: &mut Fer, _atom: AtomRef, rect: Rect) {
+    let Some((_, name)) = fe.game.ig.esc.dropping.clone() else { return };
+    let Some(font) = fer.res.font("HW_EuroseCond_11.hff").or_else(|| fer.res.font(TEXT_FONT)) else { return };
+    text::print(fer.canvas, &font, rect.x0, rect.y0, [255, 200, 0, 255], &text::to_latin1(&name), (Shadow::None, [0, 0, 0, 255]));
 }
 
 /// The front end's overwrite question, which the save screen opens over itself.
@@ -190,6 +211,19 @@ pub fn register(fe: &mut Fe) {
         close_manager(fe);
     });
     fe.draw_callback_add("PO_TextDraw", draw_objective_text);
+    fe.callback_add("UTY_DropPlayer", |fe, call| {
+        if fe.first_call(call) || fe.last_call(call) {
+            return;
+        }
+        answer_drop(fe, true);
+    });
+    fe.callback_add("UTY_DontDropPlayer", |fe, call| {
+        if fe.first_call(call) || fe.last_call(call) {
+            return;
+        }
+        answer_drop(fe, false);
+    });
+    fe.draw_callback_add("UTY_PlayerDropped", draw_dropped_player);
 }
 
 /// Text typed in the save screen's entry (or the selected game's name).

@@ -90,6 +90,8 @@ pub struct Session {
     pub game: Option<NetGame>,
     pub events: Vec<SessionEvent>,
     build: String,
+    /// Clients the host decided to drop (`utyYesDropPlayer`), let go at the next poll.
+    kick: Vec<u32>,
 }
 
 impl Session {
@@ -109,6 +111,7 @@ impl Session {
             game: None,
             events: Vec::new(),
             build: crate::build_id(),
+            kick: Vec::new(),
         })
     }
 
@@ -124,7 +127,7 @@ impl Session {
         let build = crate::build_id();
         conn.send(&Msg::Hello { protocol: crate::PROTOCOL, build: build.clone(), name: name.to_string() });
         conn.flush();
-        Session { name: name.to_string(), client: None, role: Role::Client { conn }, lobby: None, game: None, events: Vec::new(), build }
+        Session { name: name.to_string(), client: None, role: Role::Client { conn }, lobby: None, game: None, events: Vec::new(), build, kick: Vec::new() }
     }
 
     /// The host takes a client that came another way (through the lobby server's relay).
@@ -144,6 +147,20 @@ impl Session {
             conn.flush();
         }
         self
+    }
+
+    /// The host drops a player that stopped answering (`utyYesDropPlayer` ->
+    /// `KeepAliveDropPlayerCB`): the connection is let go at the next poll and the game goes on
+    /// without them, as when a player leaves.
+    pub fn drop_player(&mut self, player: usize) {
+        if !self.is_host() {
+            return;
+        }
+        if let Some(client) = self.game.as_ref().and_then(|g| g.clients.get(player).copied().flatten()) {
+            if !self.kick.contains(&client) {
+                self.kick.push(client);
+            }
+        }
     }
 
     pub fn is_host(&self) -> bool {
@@ -196,7 +213,7 @@ impl Session {
             *next_client += 1;
         }
         let mut lobby_changed = false;
-        let mut gone: Vec<u32> = Vec::new();
+        let mut gone: Vec<u32> = std::mem::take(&mut self.kick);
         for i in 0..peers.len() {
             let msgs = peers[i].conn.poll();
             let client = peers[i].client;
