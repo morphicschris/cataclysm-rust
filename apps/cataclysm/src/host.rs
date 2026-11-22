@@ -66,6 +66,8 @@ pub struct SimHost<'a> {
     pub screen_pos: &'a dyn Fn(ShipId) -> Option<(i32, i32, i32)>,
     /// The end-of-game statistics, once a multiplayer game is over.
     pub end_stats: &'a [hwc_ui::ingame::gamestats::StatPlayer],
+    /// The players' names, by player (a multiplayer game).
+    pub player_names: Vec<String>,
 }
 
 impl SimHost<'_> {
@@ -252,6 +254,23 @@ const LAB_HEADINGS: [&str; 5] = [
 ];
 
 impl GameUiHost for SimHost<'_> {
+    fn diplomacy(&self) -> Vec<hwc_ui::ingame::host::Diplomat> {
+        let u = self.u();
+        if !u.mp.active {
+            return Vec::new();
+        }
+        let me = player();
+        (0..u.mp.num_players.min(u.players.len()))
+            .filter(|&p| p != me)
+            .map(|p| hwc_ui::ingame::host::Diplomat {
+                player: p,
+                name: self.player_names.get(p).cloned().unwrap_or_else(|| format!("Player {}", p + 1)),
+                alive: u.base.players.get(p).is_some_and(|bp| bp.state != 1),
+                allied: u.players[me].is_ally(p),
+            })
+            .collect()
+    }
+
     fn player(&self) -> PlayerInfo {
         let u = self.u();
         let p = &u.base.players[player()];

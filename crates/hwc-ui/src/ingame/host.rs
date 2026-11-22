@@ -483,6 +483,15 @@ pub enum GameRequest {
     MimicType(u8),
     /// "Mimic": the selection takes this entry of the picked menu (`pmMimicDisguiseAs`).
     MimicItem(usize),
+    /// "Form Alliance" with a player (`allianceFormWith`): ask them, or accept their asking.
+    FormAlliance { player: usize },
+    /// "Break Alliance" with a player (`allianceBreakWith`).
+    BreakAlliance { player: usize },
+    /// "Transfer RUs" to a player was picked: the game opens the amount entry
+    /// (`gcRUTransferStart`).
+    TransferRusStart { player: usize },
+    /// The amount was entered: give it (`clWrapRUTransfer`).
+    TransferRus { player: usize, amount: i32 },
     /// A key action the game itself handles (camera, selection, time, sensors...), on press
     /// (`down == true`) or release.
     Action {
@@ -597,6 +606,10 @@ pub trait GameUiHost {
     fn player_names(&self) -> Vec<(String, [u8; 4])> {
         Vec::new()
     }
+    /// The other players of a multiplayer game, for the alliance and RU transfer menus.
+    fn diplomacy(&self) -> Vec<Diplomat> {
+        Vec::new()
+    }
     /// The end-of-game statistics, a column per player, once a multiplayer game is over
     /// (`gstatOpen`); empty while it runs.
     fn end_stats(&self) -> Vec<super::gamestats::StatPlayer> {
@@ -644,6 +657,17 @@ pub struct MimicMenus {
     pub items: Vec<String>,
 }
 
+/// Another player of a multiplayer game as the alliance menus see them.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Diplomat {
+    pub player: usize,
+    pub name: String,
+    /// Still in the game (`playerState` not dead).
+    pub alive: bool,
+    /// Allied with the local player.
+    pub allied: bool,
+}
+
 /// A copy of what the host showed this frame.
 #[derive(Debug, Clone, Default)]
 pub struct HostView {
@@ -670,6 +694,8 @@ pub struct HostView {
     pub tooltip: Option<Tooltip>,
     pub escape_pending: bool,
     pub player_names: Vec<(String, [u8; 4])>,
+    /// [`GameUiHost::diplomacy`].
+    pub diplomacy: Vec<Diplomat>,
     pub trader_offers: Vec<Tech>,
     /// Popup target highlights: (ship, x, y, radius).
     pub ship_positions: Vec<(ShipId, i32, i32, i32)>,
@@ -721,6 +747,7 @@ impl HostView {
             tooltip: host.tooltip(),
             escape_pending: host.escape_pending(),
             player_names: host.player_names(),
+            diplomacy: host.diplomacy(),
             trader_offers: host.trader_offers(),
             ship_positions,
             hyperspace_label: host.hyperspace_label(),

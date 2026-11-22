@@ -18,11 +18,14 @@ pub struct NetLink {
     pub names: Vec<String>,
     /// Since when the game has been waiting for packets, and whether it said so.
     stalled: Option<(std::time::Instant, bool)>,
+    /// Players who asked us for an alliance since the game last looked
+    /// (`allianceFormRequestRecievedCB`).
+    pub alliance_requests: Vec<usize>,
 }
 
 impl NetLink {
     pub fn new(session: Session, names: Vec<String>) -> Self {
-        NetLink { session, mid_turn: 0, names, stalled: None }
+        NetLink { session, mid_turn: 0, names, stalled: None, alliance_requests: Vec::new() }
     }
 
     /// Reads the network (packets, chat, players leaving).
@@ -82,10 +85,15 @@ impl NetLink {
 
     /// What happened, as lines for the game's message list.
     pub fn messages(&mut self) -> Vec<String> {
+        let requests = &mut self.alliance_requests;
         self.session
             .events
             .drain(..)
             .filter_map(|e| match e {
+                SessionEvent::AllianceRequest { from } => {
+                    requests.push(from);
+                    None
+                }
                 SessionEvent::Chat { from, text } => Some(format!("{from}: {text}")),
                 SessionEvent::GameChat { from, text, private } => {
                     let name = self.names.get(from).cloned().unwrap_or_default();

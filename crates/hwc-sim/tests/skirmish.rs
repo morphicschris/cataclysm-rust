@@ -931,3 +931,42 @@ fn computer_players_hyperspace() {
     assert!(left < savings, "out of the savings");
     assert!(off < 3000.0, "{off}");
 }
+
+/// Alliances (`allianceSetAlliance`) and RU transfers (`clRUTransfer`) through the lockstep
+/// orders: forming makes both players allies and drops the attack orders between them;
+/// breaking undoes it; RUs move from the giver to the receiver.
+#[test]
+fn alliances_and_ru_transfers() {
+    use hwc_sim::alliance::kind;
+    use hwc_sim::orders::{apply, Order};
+    let Some(d) = data() else { return };
+    let src = GameDataSource(&d.gd);
+    let mut s = setup("Coldwar2", &[ShipRace::Somtaaw, ShipRace::Somtaaw], default_game(d), 3);
+    s.players[1].computer = false;
+    let mut run = SkirmishRun::start(d.statics.clone(), d.tweaks.clone(), &src, s).expect("start");
+    for _ in 0..16 * 2 {
+        run.step();
+    }
+    let u = &mut run.universe;
+    let mine: Vec<_> = u.ship_list.iter().copied().filter(|&id| u.ships.ship(id).player == 0).collect();
+    let theirs = u.base.players[1].mothership.expect("player 1's mothership");
+    apply(u, 0, &Order::Attack { ships: mine.clone(), targets: vec![theirs] }, None);
+    let attacking = |u: &hwc_sim::Universe| mine.iter().any(|&id| u.ships.get(id).and_then(|s| s.command).and_then(|c| u.commands.get(c)).is_some_and(|c| c.attack_targets.contains(&theirs)));
+    assert!(attacking(u), "the attack order is given");
+    apply(u, 0, &Order::SetAlliance { kind: kind::FORM, with: 1 }, None);
+    assert!(u.players[0].is_ally(1) && u.players[1].is_ally(0), "allied both ways");
+    assert!(!attacking(u), "the attack on the new ally is dropped");
+    let events: Vec<_> = u.mp.events.drain(..).collect();
+    assert!(events.contains(&MpEvent::AllianceFormed { a: 0, b: 1 }), "{events:?}");
+
+    let (r0, r1) = (u.base.players[0].resource_units, u.base.players[1].resource_units);
+    apply(u, 0, &Order::RuTransfer { to: 1, amount: 500 }, None);
+    assert_eq!((u.base.players[0].resource_units, u.base.players[1].resource_units), (r0 - 500, r1 + 500));
+    assert_eq!((u.base.stats.players[0].ru_given, u.base.stats.players[1].ru_received), (500, 500));
+    apply(u, 0, &Order::RuTransfer { to: 1, amount: 0 }, None);
+    assert_eq!(u.base.players[0].resource_units, r0 - 500, "nothing for zero");
+
+    apply(u, 1, &Order::SetAlliance { kind: kind::BREAK, with: 0 }, None);
+    assert!(!u.players[0].is_ally(1) && !u.players[1].is_ally(0), "the alliance is broken");
+    assert!(u.players[0].is_ally(0), "a player stays its own ally");
+}

@@ -41,6 +41,11 @@ pub enum Submenu {
     Focus,
     View,
     WaypointMode,
+    /// The players an alliance can be asked of, the allies, and the allies RUs can go to
+    /// (`pmProcessClick` items 0x15..0x17).
+    FormAlliance,
+    BreakAlliance,
+    TransferRus,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -228,7 +233,29 @@ fn main_items(fe: &Fe) -> Vec<Item> {
     v.push(sub("Focus", Submenu::Focus, 5));
     v.push(sub("View", Submenu::View, 6));
     v.push(sub("Sensors", Submenu::Sensors, 7));
+    // A multiplayer game: alliances and RU transfers, greyed when no player fits.
+    if view.player.multiplayer && !view.diplomacy.is_empty() {
+        for (label, s) in [
+            ("Form Alliance", Submenu::FormAlliance),
+            ("Break Alliance", Submenu::BreakAlliance),
+            ("Transfer RUs", Submenu::TransferRus),
+        ] {
+            v.push(Item {
+                greyed: diplomats(view, s).is_empty(),
+                ..sub(label, s, 8)
+            });
+        }
+    }
     v
+}
+
+/// The players a diplomacy submenu lists: those not yet allied for "Form Alliance", the allies
+/// otherwise (`pmProcessClick`: alive, not the local player).
+fn diplomats(view: &HostView, s: Submenu) -> Vec<&Diplomat> {
+    view.diplomacy
+        .iter()
+        .filter(|d| d.alive && if s == Submenu::FormAlliance { !d.allied } else { d.allied })
+        .collect()
 }
 
 /// `pmBuildMenuItems`: the special actions the selection can do.
@@ -380,6 +407,17 @@ fn submenu_items(fe: &Fe, s: Submenu) -> Vec<Item> {
             .map(|(i, name)| Item {
                 request: Some(GameRequest::MimicItem(i)),
                 ..item(&format!("{i}. {name}"), None, 0)
+            })
+            .collect(),
+        Submenu::FormAlliance | Submenu::BreakAlliance | Submenu::TransferRus => diplomats(view, s)
+            .into_iter()
+            .map(|d| Item {
+                request: Some(match s {
+                    Submenu::FormAlliance => GameRequest::FormAlliance { player: d.player },
+                    Submenu::BreakAlliance => GameRequest::BreakAlliance { player: d.player },
+                    _ => GameRequest::TransferRusStart { player: d.player },
+                }),
+                ..item(&d.name, None, 0)
             })
             .collect(),
         Submenu::Focus => vec![

@@ -20,8 +20,11 @@ pub const ALLIES_SCREEN: &str = "Allies_Chatting_Screen";
 /// The chat line's state.
 #[derive(Debug, Clone, Default)]
 pub struct State {
-    /// `gcChatEntryMode` (0x00ae1a90): 0 closed, 1 to everyone, 2 to the allies.
+    /// `gcChatEntryMode` (0x00ae1a90): 0 closed, 1 to everyone, 2 to the allies, 3 an RU
+    /// transfer (`GC_RUTransfer`).
     pub mode: u8,
+    /// The player an RU transfer goes to (`RUTransferToPlayer`) and their name.
+    pub ru_to: Option<(usize, String)>,
 }
 
 pub fn register(fe: &mut Fe) {
@@ -50,8 +53,18 @@ pub fn start(fe: &mut Fe, allies: bool) {
     fe.screen_start(if allies { ALLIES_SCREEN } else { SAY_SCREEN });
 }
 
+/// `gcRUTransferStart`: the line takes the number of RUs to give `player`.
+pub fn start_ru_transfer(fe: &mut Fe, player: usize, name: &str) {
+    start(fe, true);
+    if fe.game.ig.chat.mode == 2 {
+        fe.game.ig.chat.mode = 3;
+        fe.game.ig.chat.ru_to = Some((player, name.to_string()));
+    }
+}
+
 fn close(fe: &mut Fe) {
     fe.game.ig.chat.mode = 0;
+    fe.game.ig.chat.ru_to = None;
     fe.current_screen_delete();
 }
 
@@ -70,6 +83,18 @@ fn entry(fe: &mut Fe, call: &Call) {
     match fe.text_message(a) {
         CM_ACCEPT_TEXT => {
             let text = fe.text_entry(a).unwrap_or_default().trim().to_string();
+            if fe.game.ig.chat.mode == 3 {
+                // `atol` of what was typed; nothing for zero or nonsense.
+                let to = fe.game.ig.chat.ru_to.as_ref().map(|r| r.0);
+                close(fe);
+                let digits: String = text.chars().take_while(char::is_ascii_digit).collect();
+                if let (Some(player), Ok(amount)) = (to, digits.parse::<i32>()) {
+                    if amount > 0 {
+                        fe.game.ig.request(GameRequest::TransferRus { player, amount });
+                    }
+                }
+                return;
+            }
             let allies = fe.game.ig.chat.mode == 2;
             close(fe);
             if !text.is_empty() {
@@ -78,8 +103,16 @@ fn entry(fe: &mut Fe, call: &Call) {
         }
         CM_REJECT_TEXT => close(fe),
         CM_KEY_PRESSED => {
-            // Tab after "/" and part of a name completes it (`gcParseChatEntry`).
             let t = fe.text_entry(a).unwrap_or_default().to_string();
+            // The RU amount takes digits only (`UICTE_NumberEntry`).
+            if fe.game.ig.chat.mode == 3 {
+                let digits: String = t.chars().filter(char::is_ascii_digit).take(9).collect();
+                if digits != t {
+                    fe.text_entry_set(a, &digits, 0xff);
+                }
+                return;
+            }
+            // Tab after "/" and part of a name completes it (`gcParseChatEntry`).
             if let Some(rest) = t.strip_suffix('\t') {
                 let names: Vec<String> = fe.game.ig.view.player_names.iter().map(|n| n.0.clone()).collect();
                 let done = match rest.strip_prefix('/').and_then(|p| complete(&names, p)) {
@@ -116,10 +149,15 @@ pub fn draw(fe: &mut Fe, canvas: &mut Canvas) {
     if mode == 0 {
         return;
     }
-    let screen = if mode == 2 { ALLIES_SCREEN } else { SAY_SCREEN };
+    let screen = if mode >= 2 { ALLIES_SCREEN } else { SAY_SCREEN };
     let Some(r) = fe.find_atom("InGameChatEntry").filter(|a| fe.current_screen_name() == Some(screen) || a.screen == fe.find_screen(screen).unwrap_or(usize::MAX)).map(|a| fe.atom(a).rect()) else { return };
     let Some(f) = fe.resources().font("default.hff").or_else(|| fe.resources().font("HW_EuroseCond_11.hff")) else { return };
-    let prompt = if mode == 2 { "To allies:" } else { "Say:" };
+    let prompt = match (&fe.game.ig.chat.ru_to, mode) {
+        (Some((_, name)), 3) => format!("RUs to {name}:"),
+        (_, 2) => "To allies:".to_string(),
+        _ => "Say:".to_string(),
+    };
+    let prompt = prompt.as_str();
     let w = crate::text::width(&f, &crate::text::to_latin1(prompt)[..]);
     crate::text::print(canvas, &f, r.x0 - w - 4, r.y0 + 4, [255, 255, 255, 255], &crate::text::to_latin1(prompt), (crate::text::Shadow::None, [0, 0, 0, 255]));
 }

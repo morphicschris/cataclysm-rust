@@ -159,6 +159,9 @@ pub struct Game {
     pub local_name: Option<String>,
     /// The network game this is, if any: orders go through it and it paces the updates.
     pub net: Option<crate::net_game::NetLink>,
+    /// The players we asked for an alliance, with the update the asking runs out at
+    /// (`player.AllianceProposals` and `AllianceProposalsTimeout`, 1440 updates).
+    alliance_asked: Vec<(usize, u32)>,
     /// The game being recorded (`gpSaveTheRecordedGame`) and the recording played back.
     pub(crate) recording: Option<Recorder>,
     pub(crate) playback: Option<(hwc_sim::orders::Recording, usize)>,
@@ -402,6 +405,7 @@ impl Game {
             messages: Vec::new(),
             local_name: None,
             net: None,
+            alliance_asked: Vec::new(),
             recording: None,
             playback: None,
             end_stats: Vec::new(),
@@ -580,6 +584,7 @@ impl Game {
     /// Runs `f` with the UI and a host over the current state.
     fn with_host<R>(&mut self, f: impl FnOnce(&mut InGameUi, &SimHost) -> R) -> R {
         let size = self.size();
+        let names: Vec<String> = if self.world.universe().mp.active { (0..self.world.universe().mp.num_players).map(|p| self.player_name(p)).collect() } else { Vec::new() };
         let world = &self.world;
         let pos = move |id: ShipId| Game::screen_pos(world, size, id);
         let host = SimHost {
@@ -602,6 +607,7 @@ impl Game {
             resource_units: world.universe().base.players[player()].resource_units,
             screen_pos: &pos,
             end_stats: &self.end_stats,
+            player_names: names,
         };
         f(&mut self.ui, &host)
     }
@@ -2155,6 +2161,20 @@ impl Game {
                 self.give(Order::BeastSystems { mode: v });
             }
             GameRequest::Chat { allies, text } => self.chat(allies, &text),
+            GameRequest::FormAlliance { player } => self.form_alliance(player),
+            // `allianceBreakWith`: only an ally.
+            GameRequest::BreakAlliance { player: p } => {
+                if self.world.universe().players[player()].is_ally(p) {
+                    self.give(Order::SetAlliance { kind: hwc_sim::alliance::kind::BREAK, with: p as u8 });
+                }
+            }
+            GameRequest::TransferRusStart { player } => {
+                let name = self.player_name(player);
+                self.with_host(|ui, host| ui.start_ru_transfer(host, player, &name));
+            }
+            GameRequest::TransferRus { player, amount } => {
+                self.give(Order::RuTransfer { to: player as u8, amount });
+            }
             GameRequest::TraderAccept(_)
             | GameRequest::TraderLeave => {}
         }
@@ -2657,6 +2677,40 @@ impl Game {
         format!("{computer} {p}")
     }
 
+    /// `allianceFormWith`: "Alliance request sent to ..." and the request goes to them; when
+    /// they had asked us already (`allianceFormRequestRecievedCB` on their side sees ours), the
+    /// alliance forms.
+    fn form_alliance(&mut self, p: usize) {
+        let line = format!("{} {}", self.strings.get("strAllianceRequest").unwrap_or("Alliance request sent to").trim(), self.player_name(p));
+        self.post(&line);
+        let now = self.world.universe().update_counter;
+        self.alliance_asked.retain(|&(q, _)| q != p);
+        self.alliance_asked.push((p, now + 0x5a0));
+        // (Computer players never answer, as in the original: the request goes over the chat
+        // channel, which only people read.)
+        if let Some(n) = self.net.as_mut() {
+            n.session.alliance_request(p);
+        }
+    }
+
+    /// `allianceFormRequestRecievedCB`: a player asked us. If we asked them first the alliance
+    /// forms (our side sends it); otherwise "<name> Asks to form an Alliance".
+    fn alliance_requests(&mut self) {
+        let Some(n) = self.net.as_mut() else { return };
+        let asked = std::mem::take(&mut n.alliance_requests);
+        let now = self.world.universe().update_counter;
+        self.alliance_asked.retain(|&(_, until)| until > now);
+        for p in asked {
+            if let Some(i) = self.alliance_asked.iter().position(|&(q, _)| q == p) {
+                self.alliance_asked.remove(i);
+                self.give(Order::SetAlliance { kind: hwc_sim::alliance::kind::FORM, with: p as u8 });
+            } else {
+                let line = format!("{} {}", self.player_name(p), self.strings.get("strAsksToFormAlliance").unwrap_or("Asks to form an Alliance").trim());
+                self.post(&line);
+            }
+        }
+    }
+
     /// The multiplayer rules' news: a player out (`univKillPlayer`'s message), the winners
     /// (`DeclarePlayerWin`), and the end of the game (back to the main menu).
     fn multiplayer_events(&mut self, _out: &mut Vec<Outcome>) {
@@ -2680,6 +2734,33 @@ impl Game {
                         _ => format!("{} {}", names.join(", "), text(self, "strPlayersHaveWon", "have won")),
                     };
                     self.post(&line);
+                }
+                // `allianceSetAlliance`'s lines for the two players concerned.
+                hwc_sim::multiplayer::MpEvent::AllianceFormed { a, b } => {
+                    let me = self.world.universe().mp.local_player;
+                    if me == a || me == b {
+                        let other = if me == a { b } else { a };
+                        let line = format!("{} {}", text(self, "strAllianceFormed", "Alliance formed with"), self.player_name(other));
+                        self.post(&line);
+                    }
+                }
+                hwc_sim::multiplayer::MpEvent::AllianceBroken { a, b } => {
+                    let me = self.world.universe().mp.local_player;
+                    if me == a {
+                        let line = format!("{} {}", text(self, "strAllianceBroken", "Alliance broken with"), self.player_name(b));
+                        self.post(&line);
+                    } else if me == b {
+                        let line = format!("{} {}", self.player_name(a), text(self, "strHasBrokenAlliance", "has broken the alliance"));
+                        self.post(&line);
+                    }
+                }
+                // `clRUTransfer`: the receiver is told who gave how much.
+                hwc_sim::multiplayer::MpEvent::RusTransferred { from, to, amount } => {
+                    if to == self.world.universe().mp.local_player {
+                        let f = text(self, "strReceivedResources", "Recieved %d RUs from %s!");
+                        let line = f.replacen("%d", &amount.to_string(), 1).replacen("%s", &self.player_name(from), 1);
+                        self.post(&line);
+                    }
                 }
                 hwc_sim::multiplayer::MpEvent::GameOver => {
                     if self.end_stats.is_empty() {
@@ -3086,6 +3167,7 @@ impl Game {
             for line in lines.unwrap_or_default() {
                 self.post(&line);
             }
+            self.alliance_requests();
         }
         let steps = self.world.due_steps(f64::from(dt));
         crate::watchdog::checkpoint("update: simulation steps");

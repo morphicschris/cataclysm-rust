@@ -89,6 +89,12 @@ pub enum Order {
     /// `clWrapMpHyperspace`: the ships jump from around `from` to around `to` (a multiplayer
     /// game with hyperspace on; the player pays the jump).
     MpHyperspace { ships: Vec<ShipId>, from: Vector, to: Vector },
+    /// `clWrapSetAlliance`: the giving player forms (`alliance::kind::FORM`) or breaks an
+    /// alliance with `with`. Forming is sent once both players have asked (the asking goes over
+    /// the chat channel, `allianceFormRequestRecievedCB`).
+    SetAlliance { kind: u32, with: u8 },
+    /// `clWrapRUTransfer`: the giving player gives `amount` RUs to `to`.
+    RuTransfer { to: u8, amount: i32 },
 }
 
 /// What a recorded game holds besides its starting saved game (the original's `.pkts`
@@ -256,6 +262,12 @@ pub fn apply(u: &mut Universe, player: usize, order: &Order, disguises: Option<&
         Order::MpHyperspace { ships, from, to } => {
             let s = own(u, player, ships);
             crate::mp_hyperspace::cl_mp_hyperspace(u, &s, *from, *to);
+        }
+        Order::SetAlliance { kind, with } => {
+            crate::alliance::set_alliance(u, *kind, player, usize::from(*with));
+        }
+        Order::RuTransfer { to, amount } => {
+            crate::alliance::ru_transfer(u, player, usize::from(*to), *amount, 0);
         }
         Order::Kamikaze { ships } => {
             let s = own(u, player, ships);

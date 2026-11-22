@@ -19,6 +19,7 @@
 pub mod ai;
 pub mod aimove;
 pub mod aiship;
+pub mod alliance;
 pub mod aitrack;
 pub mod attack;
 pub mod autobehaviour;

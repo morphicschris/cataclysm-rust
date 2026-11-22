@@ -39,6 +39,20 @@ pub enum SessionEvent {
     /// A line of the running game's chat for us; `private` when only we (or our allies) were
     /// meant.
     GameChat { from: usize, text: String, private: bool },
+    /// A player asks us for an alliance (`sendAllianceRequest`, chat packet type 2).
+    AllianceRequest { from: usize },
+}
+
+/// The text of a game chat line that is an alliance request (`sendAllianceRequest`'s chat
+/// packet of type 2): it goes to the one player asked and is never shown.
+pub const ALLIANCE_REQUEST: &str = "\u{1}ALLIANCE";
+
+fn game_chat_event(from: u8, text: String, private: bool) -> SessionEvent {
+    if text == ALLIANCE_REQUEST {
+        SessionEvent::AllianceRequest { from: usize::from(from) }
+    } else {
+        SessionEvent::GameChat { from: usize::from(from), text, private }
+    }
 }
 
 /// The running game's network side.
@@ -249,7 +263,7 @@ impl Session {
                         }
                         let local = g.lockstep.local;
                         if to & (1 << local) != 0 {
-                            self.events.push(SessionEvent::GameChat { from: usize::from(from), text: text.clone(), private: to & !(1u16 << local) == 0 || to.count_ones() == 1 });
+                            self.events.push(game_chat_event(from, text.clone(), to & !(1u16 << local) == 0 || to.count_ones() == 1));
                         }
                         Self::broadcast(peers, &Msg::GameChat { from, to, text }, Some(client));
                     }
@@ -327,7 +341,7 @@ impl Session {
                     if let Some(g) = self.game.as_ref() {
                         let local = g.lockstep.local;
                         if to & (1 << local) != 0 && usize::from(from) != local {
-                            self.events.push(SessionEvent::GameChat { from: usize::from(from), text, private: to.count_ones() == 1 });
+                            self.events.push(game_chat_event(from, text, to.count_ones() == 1));
                         }
                     }
                 }
@@ -374,6 +388,13 @@ impl Session {
         match &mut self.role {
             Role::Host { peers, .. } => Self::broadcast(peers, &msg, None),
             Role::Client { conn } => conn.send(&msg),
+        }
+    }
+
+    /// Asks `player` for an alliance (`sendAllianceRequest`).
+    pub fn alliance_request(&mut self, player: usize) {
+        if player < 16 {
+            self.game_chat(1 << player, ALLIANCE_REQUEST);
         }
     }
 

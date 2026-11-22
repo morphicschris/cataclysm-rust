@@ -348,6 +348,12 @@ pub struct PlayerStats {
     /// 0xa080d4: resource units from bounties (`bountyShipWasKilled`).
     #[serde(default, deserialize_with = "crate::save::added_in_13")]
     pub ru_bounty: i32,
+    /// 0xa080c4 / 0xa080c8: resource units given to and received from other players
+    /// (`clRUTransfer`).
+    #[serde(default, deserialize_with = "crate::save::added_in_19")]
+    pub ru_given: i32,
+    #[serde(default, deserialize_with = "crate::save::added_in_19")]
+    pub ru_received: i32,
 }
 
 /// The game-wide statistics.

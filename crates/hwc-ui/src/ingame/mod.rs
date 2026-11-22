@@ -342,6 +342,12 @@ impl InGameUi {
         close_manager(&mut self.fe);
     }
 
+    /// "Transfer RUs" to a player: the chat line takes the amount (`gcRUTransferStart`).
+    pub fn start_ru_transfer(&mut self, host: &dyn GameUiHost, player: usize, name: &str) {
+        self.refresh(host);
+        gamechat::start_ru_transfer(&mut self.fe, player, name);
+    }
+
     /// The single-player mission was lost: the escape menu shows "GAME OVER" from now on.
     pub fn game_over(&mut self, host: &dyn GameUiHost) {
         self.fe.game.ig.esc.game_over = true;

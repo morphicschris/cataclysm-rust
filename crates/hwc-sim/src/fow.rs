@@ -164,12 +164,23 @@ pub fn create_for_local_player(u: &mut Universe, local: usize) {
 }
 
 fn grid_of(u: &Universe, player: usize) -> Option<&FowGrid> {
-    u.fog.grids.get(player).and_then(Option::as_ref)
+    u.fog.grids.get(grid_player(u, player)).and_then(Option::as_ref)
+}
+
+/// `fowGetPlayerGrid` (0x47c280): whose grid a player's ships see into. In a network game a
+/// player allied with the local one shares the local player's grid.
+fn grid_player(u: &Universe, player: usize) -> usize {
+    let local = u.base.cur_player;
+    if u.multiplayer_game && u.players.get(local).is_some_and(|p| p.is_ally(player)) {
+        local
+    } else {
+        player
+    }
 }
 
 /// `univShipFowAddViewer` (0x53d2e0).
 pub fn add_viewer(u: &mut Universe, id: ShipId) {
-    let Some(player) = u.ships.get(id).map(|s| s.player) else { return };
+    let Some(player) = u.ships.get(id).map(|s| grid_player(u, s.player)) else { return };
     if grid_of(u, player).is_none() || !provides_vision(u, id) {
         return;
     }
@@ -182,7 +193,7 @@ pub fn add_viewer(u: &mut Universe, id: ShipId) {
 
 /// `univShipFowRemoveViewer` (0x53d350).
 pub fn remove_viewer(u: &mut Universe, id: ShipId) {
-    let Some(player) = u.ships.get(id).map(|s| s.player) else { return };
+    let Some(player) = u.ships.get(id).map(|s| grid_player(u, s.player)) else { return };
     if grid_of(u, player).is_none() || !provides_vision(u, id) {
         return;
     }
@@ -195,7 +206,7 @@ pub fn remove_viewer(u: &mut Universe, id: ShipId) {
 
 /// `univShipFowMoveViewer` (0x53fbb0): a viewer moved from `old` to `new`.
 pub fn move_viewer(u: &mut Universe, id: ShipId, old: Vector, new: Vector) {
-    let Some(player) = u.ships.get(id).map(|s| s.player) else { return };
+    let Some(player) = u.ships.get(id).map(|s| grid_player(u, s.player)) else { return };
     if grid_of(u, player).is_none() || !provides_vision(u, id) {
         return;
     }

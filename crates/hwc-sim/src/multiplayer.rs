@@ -72,6 +72,12 @@ pub enum MpEvent {
     CrateFound { player: usize, position: hwc_math::Vector, reward: crate::crates::Reward },
     /// A crate expired unclaimed.
     CrateExpired { position: hwc_math::Vector },
+    /// Two players formed an alliance (`allianceSetAlliance`).
+    AllianceFormed { a: usize, b: usize },
+    /// Two players broke their alliance.
+    AllianceBroken { a: usize, b: usize },
+    /// `clRUTransfer`.
+    RusTransferred { from: usize, to: usize, amount: i32 },
 }
 
 /// The multiplayer state the universe keeps (`tpGameCreated`'s amounts, `lasttimeadded`, the
