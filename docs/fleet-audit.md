@@ -154,13 +154,22 @@ The last three, same pass:
   rammer, workers, sentinel fields, Siege Cannon, cloakers, gravity wells, salvage corvettes,
   slipgates, crystals and the Nomad Moon, the EMP and flicker loops and the hyperspace sounds; the
   turning guns' sounds (`gunOrientGimbleGun` turns them on and off, `Gun.turning`); the burst-fire
-  and ion-beam loops (bullet creation picks the shot or the loop; the loop stops two seconds after
-  the gun last fired, standing in for the command layer's `soundEventBurstStop` calls); and the
+  and ion-beam loops (bullet creation picks the shot or the loop; `SimEvent::BurstStop` stops it
+  where the original calls `soundEventBurstStop`: attacks ending or changing target, bursts running
+  out, beams ending, upgrades); the Naggarok's consuming loop (silent for the first two minutes of
+  Mission 14); and the
   overlap with nearer ships on screen (`rndComputeOverlap`). The Advance Support Frigate's loop is
   never started in Cataclysm. Tests `audio::ship_loop_tests` (engines, turning guns and beams).
-- Found while doing the sounds, not ported: the dRKO's whole behaviour (`RKOHouseKeep` 0x5bec00 and
-  the `RKO*` functions: finding, approaching and consuming ships, the safe locations KAS asks for),
-  so it has no consuming loop sound either.
+- The Naggarok (`dRKO`, `hwc_sim::ships::rko`): `RKOHouseKeep` 0x5bec00 and the `RKO*` functions.
+  It picks a capital ship of another player every two seconds (Taiidan first, a carrier last;
+  `G_Traitor` lets it eat its allies), turns, pauses, closes in, clamps and eats it with the consume
+  beam from its `weapon` point over the victim's `RKOEatMeTime`, earning `RKOGetsMissiles` for the
+  mission, then flies off and wanders (4 s after a Taiidan meal, 64 s otherwise). `EnableNaggarok`
+  switches it off, and with `G_NaggarokEMP` charges it drops its meal. The big gun warns it where its
+  shell lands (`RKOPickSafeLocation2`, cleared on impact); the KAS functions `RKOBigGunPos`,
+  `RKOIsSafe`, `RKOAvoidLocation` (its points are never written back, as in the original),
+  `RKOBeware`, `GetNaggarokMissiles` and `DecNaggarokMissiles` are wired. Save shape 20. Tests
+  `tests/rko.rs`.
 
 Checked and not gaps: `tacticsShipDied` and the retaliation list (`AttackMemory`, 0xa07f00) are
 never filled in Cataclysm, so there is nothing to port. HW1's evasive retreat in

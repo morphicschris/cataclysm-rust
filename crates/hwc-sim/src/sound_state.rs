@@ -46,6 +46,8 @@ pub struct ShipSoundState {
     pub under_construction: bool,
     /// A salvaged ship being retrofitted (+0x504..).
     pub retrofitting: bool,
+    /// The Naggarok is eating a ship (+0x660 == 0x10).
+    pub rko_consuming: bool,
 }
 
 /// The ship's sound state.
@@ -78,6 +80,7 @@ pub fn of(u: &Universe, id: ShipId) -> ShipSoundState {
         ShipSpec::Slipgate(_) => st.gate_state = crate::ships::slipgate::state(u, id),
         ShipSpec::Crystal(c) => st.crystal_processed = c.processing,
         ShipSpec::NomadMoon(n) => st.nomad_pulse = n.pulse == 1,
+        ShipSpec::Rko(_) => st.rko_consuming = crate::ships::rko::consuming(u, id),
         _ => {}
     }
     st

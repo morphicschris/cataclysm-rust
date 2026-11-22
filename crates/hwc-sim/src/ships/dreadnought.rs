@@ -166,7 +166,7 @@ fn regenerate_missile(u: &mut Universe, id: ShipId) {
 
 /// `RKOReleaseDockedShips` (0x5bead0): everything clamped to the hull lets go (rammers stop
 /// pushing, leeches drop off, salvagers give up), last first.
-fn release_docked_ships(u: &mut Universe, id: ShipId) {
+pub(crate) fn release_docked_ships(u: &mut Universe, id: ShipId) {
     let slaves = crate::clamp::slaves_of(u, id);
     for &sid in slaves.iter().rev() {
         let Some(t) = u.ships.get(sid).map(|s| s.ship_type) else { continue };

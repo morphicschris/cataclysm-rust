@@ -51,6 +51,7 @@ pub mod processor;
 pub mod proximity;
 pub mod ramming;
 pub mod repair_droid;
+pub mod rko;
 pub mod sentinel;
 pub mod slipgate;
 pub mod worker_repair;
@@ -94,6 +95,8 @@ pub enum Module {
     HeavyCorvette,
     /// The Somtaaw destroyer (`StandardDestroyer.c`): its missiles come back one at a time.
     SDestroyer,
+    /// The Naggarok (`dRKO`).
+    Rko,
     /// Everything else (no ship-specific callbacks beyond the combat routines).
     Generic,
 }
@@ -141,6 +144,7 @@ pub fn module_of(t: ShipType) -> Module {
         dSlipgateSmall | dSlipgateMedium | dSlipgateLarge => Module::Slipgate,
         bHeavyCorvette | kHeavyCorvette => Module::HeavyCorvette,
         sDestroyer => Module::SDestroyer,
+        dRKO => Module::Rko,
         _ => Module::Generic,
     }
 }
@@ -173,6 +177,8 @@ pub enum ShipSpec {
     BeastMothership(beast::BeastMothershipSpec),
     Slipgate(slipgate::SlipgateSpec),
     HeavyCorvette(heavy_corvette::HeavyCorvetteSpec),
+    /// Appended last: saved games index the variants (shape 20).
+    Rko(rko::RkoSpec),
 }
 
 /// Per-type statics the modules' static initialisers read from the ship files
@@ -289,6 +295,7 @@ pub fn init(u: &mut Universe, id: ShipId) {
         Module::Worker => worker_repair::init(u, id),
         Module::Slipgate => slipgate::init(u, id),
         Module::HeavyCorvette => heavy_corvette::init(u, id),
+        Module::Rko => rko::init(u, id),
         Module::ShipModule if u.ships.ship(id).ship_type == ShipType::sMothershipCommand => {
             crate::mad::start(u, id, 0, crate::mad::LOOP);
         }
@@ -343,8 +350,9 @@ pub fn attack_passive(u: &mut Universe, id: ShipId, target: ShipId, rotate: bool
         Module::IonArray => cloaker::ion_array_attack_passive(u, id, target, rotate),
         Module::Processor => processor::attack_passive(u, id, target),
         Module::Carrier => crate::attack::attack_simple(u, id, target),
-        // RKOAttackPassive.
         Module::Mothership => crate::attack::attack_simple(u, id, target),
+        // `RKOAttackPassive`.
+        Module::Rko => crate::attack::attack_simple(u, id, target),
         _ => return false,
     }
     true
@@ -507,6 +515,7 @@ pub fn housekeep(u: &mut Universe, id: ShipId) {
         Module::NomadMoon => nomad::housekeep(u, id),
         Module::Slipgate => slipgate::housekeep(u, id),
         Module::HeavyCorvette => heavy_corvette::housekeep(u, id),
+        Module::Rko => rko::housekeep(u, id),
         _ => {}
     }
     if u.ships.get(id).is_some_and(|s| s.base.depot.is_some()) {
@@ -546,6 +555,7 @@ pub fn remove_ship_refs(u: &mut Universe, id: ShipId, gone: ShipId) {
         Module::GravWell => gravwell::remove_ship_refs(u, id, gone),
         Module::NomadMoon => nomad::remove_ship_refs(u, id, gone),
         Module::Slipgate => slipgate::remove_ship_refs(u, id, gone),
+        Module::Rko => rko::remove_ship_refs(u, id, gone),
         _ => {}
     }
 }
@@ -604,6 +614,7 @@ pub fn died(u: &mut Universe, id: ShipId) {
         Module::Minelayer => minelayer::died(u, id),
         Module::GravWell => gravwell::died(u, id),
         Module::Crystal => crystal::died(u, id),
+        Module::Rko => rko::died(u, id),
         _ => {}
     }
 }

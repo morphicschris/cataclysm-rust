@@ -229,6 +229,9 @@ pub struct Universe {
     pub multiplayer_game: bool,
     /// The KAS variable `G_NaggarokEMP` (EMP hits a flagged ship needs), when a mission set it.
     pub kas_naggarok_emp: Option<i32>,
+    /// The KAS variable `G_Traitor` (1: the Naggarok eats its Taiidan allies too).
+    #[serde(default, deserialize_with = "crate::save::added_in_20")]
+    pub kas_traitor: Option<i32>,
     /// The mine formations of minelayers (see [`crate::ships::minelayer`]).
     pub mine_formations: Vec<crate::ships::minelayer::MineFormation>,
     /// Shock waves in flight and the big-gun shells they push (see [`crate::shockwave`]).
@@ -310,6 +313,7 @@ impl Universe {
             fog: Default::default(),
             multiplayer_game: false,
             kas_naggarok_emp: None,
+            kas_traitor: None,
             mine_formations: Vec::new(),
             shockwaves: Default::default(),
             hulks: Vec::new(),

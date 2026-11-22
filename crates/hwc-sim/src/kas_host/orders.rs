@@ -640,6 +640,53 @@ macro_rules! orders_methods {
             }
         }
 
+        /// `kasfEnableNaggarok` (0x495840): `bEnable == 0` switches the (first) Naggarok off
+        /// (`specialFlags2 |= 0x400000`).
+        fn enable_naggarok(&mut self, _cx: &Cx, p_naggarok: Ships, b_enable: i32) {
+            let Some(id) = self.ships(p_naggarok).first().copied() else { return };
+            if let Some(s) = self.u.ships.get_mut(id) {
+                if b_enable == 0 {
+                    s.special_flags2 |= crate::ships::rko::NAGGAROK_OFF;
+                } else {
+                    s.special_flags2 &= !crate::ships::rko::NAGGAROK_OFF;
+                }
+            }
+        }
+
+        /// `kasfGetNaggarokMissiles` (0x4959e0): missiles the Naggarok has earned by eating.
+        fn get_naggarok_missiles(&mut self, _cx: &Cx, naggarok: Ships) -> i32 {
+            self.ships(naggarok).first().map_or(0, |&id| crate::ships::rko::missiles(self.u, id))
+        }
+
+        /// `kasfDecNaggarokMissiles` (0x495a00).
+        fn dec_naggarok_missiles(&mut self, _cx: &Cx, naggarok: Ships) {
+            if let Some(&id) = self.ships(naggarok).first() {
+                crate::ships::rko::dec_missiles(self.u, id);
+            }
+        }
+
+        /// `kasfRKOBigGunPos` (0x496020): warn the RKO that a shell lands at `bullet`.
+        fn rko_big_gun_pos(&mut self, _cx: &Cx, rko: Ships, bullet: Point) {
+            let (Some(&id), Some(at)) = (self.ships(rko).first(), self.point(bullet)) else { return };
+            crate::ships::rko::pick_safe_location(self.u, id, at);
+        }
+
+        /// `kasfRKOIsSafe` (0x496060): `RKONotAtSafeLocation`, 0 for no ships.
+        fn rko_is_safe(&mut self, _cx: &Cx, rko: Ships) -> i32 {
+            self.ships(rko).first().map_or(0, |&id| i32::from(crate::ships::rko::not_in_danger(self.u, id)))
+        }
+
+        /// `kasfRKOAvoidLocation` (0x496080): whether the RKO has a warning. The original copies
+        /// the points into locals and never writes them back, so the KAS points keep their values.
+        fn rko_avoid_location(&mut self, _cx: &Cx, rko: Ships, _avoid: Point, _safe: Point) -> i32 {
+            self.ships(rko).first().map_or(0, |&id| i32::from(crate::ships::rko::safe_location(self.u, id).is_some()))
+        }
+
+        /// `kasfRKOBeware` (0x4960e0): `RKOHasSafeLocation`.
+        fn rko_beware(&mut self, _cx: &Cx, rko: Ships) -> i32 {
+            self.ships(rko).first().map_or(0, |&id| i32::from(crate::ships::rko::warned(self.u, id)))
+        }
+
         /// `kasfShipsSetHelpless`: disabled for (practically) ever, or re-enabled.
         fn ships_set_helpless(&mut self, _cx: &Cx, ships: Ships, helpless: i32) {
             for id in self.ships(ships) {

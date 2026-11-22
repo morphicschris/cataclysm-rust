@@ -509,8 +509,9 @@ fn launch_shell(u: &mut Universe, id: ShipId) {
     }
     let Some(b) = shell else { return };
     shockwave::add_special(u, b);
-    // (RKOPickSafeLocation2 tells a single-player dRKO where to flee; not modelled.)
+    // `RKOPickSafeLocation2`: a single-player Naggarok hears where the shell will land.
     let target = spec(u, id).map_or(Vector::ZERO, |m| m.target);
+    super::rko::warn_big_gun(u, target);
     let bp = u.bullets.bullet(b).posinfo.position;
     let (dx, dy, dz) = (ld(target.x) - ld(bp.x), ld(target.y) - ld(bp.y), ld(target.z) - ld(bp.z));
     let d_ext = fsqrt((dz * dz + dy * dy) + dx * dx);
@@ -851,6 +852,8 @@ pub fn big_gun_bullet_hit(u: &mut Universe, b: BulletId, at: Vector) {
     let Some(bl) = u.bullets.get(b) else { return };
     let (flown, player) = (bl.dist_flown, bl.player);
     shockwave::remove_special(u, b);
+    // `RKOClearSafeLocation`.
+    super::rko::clear_warning(u);
     let f = big_gun_damage_falloff(u, flown);
     shockwave::create_custom(u, at, player, f);
 }

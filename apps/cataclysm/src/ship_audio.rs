@@ -433,6 +433,17 @@ fn other_sounds(
         ShipType::dCrystal0 | ShipType::dCrystal1 if ss.crystal_processed => {
             Special::Loop { common: false, object: 0, event: 5, prio: 100, row: usize::MAX, restart_when_over: true, start_at_loop: true, keep_ambient: false }
         }
+        ShipType::dRKO => {
+            // Silent for the first two minutes of Mission 14, as it lies in wait.
+            if cx.single_player && cx.mission == 14 && u.total_time_elapsed < 120.0 {
+                ambient_on = false;
+            }
+            if sys.row_in_range(class, dist) && ss.rko_consuming {
+                Special::Loop { common: false, object: 0, event: 11, prio: 50, row: class, restart_when_over: false, start_at_loop: true, keep_ambient: ambient_on }
+            } else {
+                Special::Stop
+            }
+        }
         ShipType::dNomadMoon if ss.nomad_pulse && sys.rows() > 0x52 && sys.row_in_range(82, dist) => {
             Special::Loop { common: false, object: 0, event: 6, prio: 50, row: 82, restart_when_over: false, start_at_loop: true, keep_ambient: false }
         }

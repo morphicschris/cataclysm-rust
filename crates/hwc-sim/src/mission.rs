@@ -1236,6 +1236,8 @@ impl crate::universe::UpdateHooks for Hooks<'_> {
         }
         // `ShipApplyEMP` reads the mission variable `G_NaggarokEMP` (`kasVarFind`).
         u.kas_naggarok_emp = self.kas.var(None, var_hash("G_NaggarokEMP"));
+        // `RKOHouseKeep` reads `G_Traitor` as it searches.
+        u.kas_traitor = self.kas.var(None, var_hash("G_Traitor"));
     }
 }
 

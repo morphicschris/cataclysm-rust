@@ -491,6 +491,11 @@ pub(crate) fn blend_heading_default(u: &mut Universe, id: ShipId, dir: Vector) {
     blend_heading(u, id, dir, f32::from_bits(0x3d8f_5c29), 1.0);
 }
 
+/// [`blend_heading`] for the RKO.
+pub(crate) fn blend_heading_pub(u: &mut Universe, id: ShipId, dir: Vector, w_dir: f32, w_heading: f32) {
+    blend_heading(u, id, dir, w_dir, w_heading);
+}
+
 /// `RammingFrigateBlendHeading` (0x5ba8a0): turns the ship to the weighted mean of `dir` and
 /// its heading at once.
 fn blend_heading(u: &mut Universe, id: ShipId, dir: Vector, w_dir: f32, w_heading: f32) {
