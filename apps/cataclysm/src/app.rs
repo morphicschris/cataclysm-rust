@@ -256,7 +256,7 @@ pub fn run(session: Session, data: Rc<GameData>, args: &Args) -> Result<(), Stri
     session.fe.game.saves = Some(saves.clone());
     let mut app = App {
         last_skirmish: None,
-        lan: Default::default(),
+        lan: crate::lan::LanFront::with_saves(saves.clone()),
         saves,
         session,
         audio,

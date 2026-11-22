@@ -998,3 +998,38 @@ fn computer_ships_take_their_upgrades() {
     println!("{} of {} upgradeable computer ships went for their upgrades", taken.len(), ships.len());
     assert_eq!(taken.len(), ships.len(), "every one within 256 frames");
 }
+
+/// A saved network game started again (`hwcNetworkSaves`): both machines load the same file,
+/// each makes it its own (`multiplayer::resume_as`), and they stay the same as they play on.
+#[test]
+fn a_saved_network_game_resumes_the_same_on_every_machine() {
+    use hwc_sim::orders::sync_checksum;
+    use hwc_sim::save::{self, Relink, SaveHeader};
+    let Some(d) = data() else { return };
+    let src = GameDataSource(&d.gd);
+    let three = map_list(&src).into_iter().find(|m| m.min_players <= 3 && m.max_players >= 3).expect("a map for three").name;
+    let mut s = setup(&three, &[ShipRace::Somtaaw, ShipRace::Beast, ShipRace::Somtaaw], default_game(d), 9);
+    s.players[1].computer = false;
+    s.network = true;
+    let mut run = SkirmishRun::start(d.statics.clone(), d.tweaks.clone(), &src, s).expect("start");
+    for _ in 0..16 * 10 {
+        run.step();
+    }
+    let bytes = save::encode(&SaveHeader::default(), &run.universe).expect("save");
+    let relink = Relink::new(d.statics.clone());
+    let mut machines: Vec<hwc_sim::Universe> = (0..2)
+        .map(|local| {
+            let (_, mut u): (SaveHeader, hwc_sim::Universe) = save::decode(&bytes, &relink).expect("load");
+            hwc_sim::multiplayer::resume_as(&mut u, local, &[false, false, true]);
+            u
+        })
+        .collect();
+    assert_eq!(machines[1].mp.local_player, 1);
+    assert_eq!(sync_checksum(&machines[0]), sync_checksum(&run.universe), "the save holds the game");
+    for _ in 0..16 * 20 {
+        for u in machines.iter_mut() {
+            u.update();
+        }
+    }
+    assert_eq!(sync_checksum(&machines[0]), sync_checksum(&machines[1]), "both machines play on the same");
+}

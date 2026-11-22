@@ -518,3 +518,23 @@ fn declare_player_win(u: &mut Universe) {
 pub fn harvesting_enabled(u: &Universe) -> bool {
     u.single_player || u.base.options.flags & game_flags::HARVESTING_ENABLED != 0
 }
+
+/// A saved multiplayer game started again as a network game (`hwcNetworkSaves`), on the
+/// machine of `local`: every machine loads the same file and makes it its own here. The shared
+/// simulation is untouched; what is per machine (the local player, its fog-of-war grid) is set
+/// for this one, and the computer players are those of the new game.
+pub fn resume_as(u: &mut Universe, local: usize, computers: &[bool]) {
+    let fog = u.fog.grids.iter().any(Option::is_some);
+    u.multiplayer_game = true;
+    u.mp.network = true;
+    u.mp.local_player = local;
+    u.base.cur_player = local;
+    for (i, &cpu) in computers.iter().enumerate() {
+        if let Some(b) = u.base.players.get_mut(i) {
+            b.ai = cpu;
+        }
+    }
+    if fog {
+        crate::fow::create_for_local_player(u, local);
+    }
+}

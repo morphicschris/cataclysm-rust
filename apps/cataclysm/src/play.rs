@@ -278,6 +278,7 @@ impl Loading {
                 let sim = match self.after_nis.take() {
                     Some(n) => self.loader.finish(*n, &self.assets).map(Sim::Mission),
                     None if self.saved.is_some() => self.read_saved().map(Sim::Mission),
+                    None if self.network.as_ref().is_some_and(|n| n.saved.is_some()) => self.read_network_save().map(Sim::Mission),
                     None if self.network.is_some() => {
                         let setup = self.network.as_ref().expect("network game").setup.clone();
                         self.loader.start_network(&self.assets, &setup).map(Sim::Mission)
@@ -347,6 +348,12 @@ impl Loading {
                             g.local_name = n.names.get(local).cloned();
                             g.net = Some(crate::net_game::NetLink::new(n.session, n.names));
                         }
+                        // A network game started from a save keeps the saver's view, not their
+                        // selection or hot keys (they were someone else's ships).
+                        if let (Some(ui), true) = (self.saved_ui.as_mut(), g.net.is_some()) {
+                            ui.selection.clear();
+                            ui.hotkeys = Default::default();
+                        }
                         if let Some(ui) = self.saved_ui.take() {
                             g.restore_ui(ui);
                             if let Some(p) = &self.saved {
@@ -395,6 +402,28 @@ impl Loading {
         };
         self.step = next;
         Progress::Working
+    }
+
+    /// A saved network game started again (`hwcNetworkSaves`): every machine loads the file
+    /// the host sent (kept as `~ Network game` among its multiplayer saves), then plays it as
+    /// its own player of the new setup: the local player, the computer players, the fog of war
+    /// seen from here.
+    fn read_network_save(&mut self) -> Result<hwc_sim::mission::MissionRun, String> {
+        let n = self.network.as_mut().expect("network game");
+        let bytes = n.saved.take().expect("saved game");
+        let setup = n.setup.clone();
+        let dir = self.saves.clone().ok_or("Saved games are not available.")?;
+        let path = dir.path_for(hwc_ui::saves::SaveFolder::Multiplayer, "~ Network game");
+        if let Some(d) = path.parent() {
+            std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
+        }
+        std::fs::write(&path, &bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+        self.saved = Some(path);
+        self.saved_mission = crate::saves::SKIRMISH_MISSION;
+        let mut run = self.read_saved()?;
+        let computers: Vec<bool> = setup.players.iter().map(|p| p.computer).collect();
+        hwc_sim::multiplayer::resume_as(&mut run.universe, setup.local_player, &computers);
+        Ok(run)
     }
 
     /// `LoadGame`: the saved game, linked to the statics just loaded.

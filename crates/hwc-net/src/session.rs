@@ -92,7 +92,15 @@ pub struct Session {
     build: String,
     /// Clients the host decided to drop (`utyYesDropPlayer`), let go at the next poll.
     kick: Vec<u32>,
+    /// The saved game being started again: the host's file, sent to every client before the
+    /// start; a client's, once it has come whole.
+    pub saved_game: Option<Vec<u8>>,
+    /// A client's parts of the saved game as they come.
+    saved_parts: Vec<Vec<u8>>,
 }
+
+/// The size of each part of a saved game sent to the clients (under [`crate::wire::MAX_MESSAGE`]).
+const SAVED_GAME_PART: usize = 512 * 1024;
 
 impl Session {
     /// Hosts a game on `bind`; with a discovery port, answers the game browsers there.
@@ -112,6 +120,8 @@ impl Session {
             events: Vec::new(),
             build: crate::build_id(),
             kick: Vec::new(),
+            saved_game: None,
+            saved_parts: Vec::new(),
         })
     }
 
@@ -127,7 +137,7 @@ impl Session {
         let build = crate::build_id();
         conn.send(&Msg::Hello { protocol: crate::PROTOCOL, build: build.clone(), name: name.to_string() });
         conn.flush();
-        Session { name: name.to_string(), client: None, role: Role::Client { conn }, lobby: None, game: None, events: Vec::new(), build, kick: Vec::new() }
+        Session { name: name.to_string(), client: None, role: Role::Client { conn }, lobby: None, game: None, events: Vec::new(), build, kick: Vec::new(), saved_game: None, saved_parts: Vec::new() }
     }
 
     /// The host takes a client that came another way (through the lobby server's relay).
@@ -354,6 +364,16 @@ impl Session {
                         g.lockstep.receive(pkt);
                     }
                 }
+                Msg::SavedGame { part, parts, bytes } => {
+                    if part == 0 {
+                        self.saved_parts.clear();
+                        self.saved_game = None;
+                    }
+                    self.saved_parts.push(bytes);
+                    if self.saved_parts.len() as u32 == parts {
+                        self.saved_game = Some(std::mem::take(&mut self.saved_parts).concat());
+                    }
+                }
                 Msg::GameChat { from, to, text } => {
                     if let Some(g) = self.game.as_ref() {
                         let local = g.lockstep.local;
@@ -454,7 +474,11 @@ impl Session {
         if self.game.is_some() || !l.can_start() {
             return None;
         }
+        let parts: Vec<&[u8]> = self.saved_game.as_deref().map(|b| b.chunks(SAVED_GAME_PART).collect()).unwrap_or_default();
         for p in peers.iter_mut().filter(|p| p.hello) {
+            for (i, bytes) in parts.iter().enumerate() {
+                p.conn.send(&Msg::SavedGame { part: i as u32, parts: parts.len() as u32, bytes: bytes.to_vec() });
+            }
             let (setup, names) = l.setup(seed, p.client);
             p.conn.send(&Msg::Start { setup, names, delay });
             p.conn.flush();

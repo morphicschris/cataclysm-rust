@@ -60,7 +60,7 @@ pub fn screen_for(fe: &Fe) -> &'static str {
         "In_game_esc_menu2"
     } else if p.playing {
         "In_game_esc_menu_playing"
-    } else if p.multiplayer {
+    } else if p.multiplayer && fe.game.options.get("hwcNetworkSaves") == 0 {
         if p.recording {
             "In_game_esc_menu_nosave_recording"
         } else {

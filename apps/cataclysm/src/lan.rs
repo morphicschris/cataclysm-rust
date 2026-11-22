@@ -33,6 +33,8 @@ pub struct NetStart {
     pub setup: GameSetup,
     pub names: Vec<String>,
     pub session: Session,
+    /// A saved game started again: the file every machine loads (`hwcNetworkSaves`).
+    pub saved: Option<Vec<u8>>,
 }
 
 /// The LAN screens' network.
@@ -47,6 +49,35 @@ pub struct LanFront {
     joining: Option<std::thread::JoinHandle<std::io::Result<Conn>>>,
     /// What the lobby was last told of our game.
     listed: Option<hwc_net::discovery::GameInfo>,
+    /// Where the saved games are (the host offers saved multiplayer games again).
+    pub saves: Option<std::rc::Rc<crate::saves::SaveDir>>,
+}
+
+/// The saved multiplayer games a host can start again, as entries of the map list: those
+/// with their seats beside them (`crate::saves::Seats`) and at least two human seats... or
+/// one, the host's, with computer players.
+fn saved_games(saves: &crate::saves::SaveDir) -> Vec<hwc_ui::skirmish::Scenario> {
+    saves
+        .entries(hwc_ui::saves::SaveFolder::Multiplayer)
+        .into_iter()
+        .filter_map(|(path, h)| {
+            h.ok()?;
+            let seats = crate::saves::Seats::read(&path)?;
+            let description = seats
+                .players
+                .iter()
+                .enumerate()
+                .map(|(i, (race, cpu))| format!("{}: {} {}", i + 1, if *race == ShipRace::Beast { "Beast" } else { "Somtaaw" }, if *cpu { "(computer)" } else { "" }))
+                .collect();
+            Some(hwc_ui::skirmish::Scenario {
+                name: format!("{}{}", hwc_ui::skirmish::SAVED_PREFIX, path.display()),
+                title: format!("Saved: {}", seats.description),
+                max_players: seats.players.len(),
+                description,
+                settings: None,
+            })
+        })
+        .collect()
 }
 
 /// The lobby server's address.
@@ -67,10 +98,20 @@ fn race_of(r: u8) -> ShipRace {
 }
 
 impl LanFront {
+    /// The LAN screens' network, with the saved games a host may start again.
+    pub fn with_saves(saves: std::rc::Rc<crate::saves::SaveDir>) -> Self {
+        LanFront { saves: Some(saves), ..Default::default() }
+    }
+
     /// A request from the screens.
     pub fn request(&mut self, fe: &mut Fe, r: LanRequest) -> Option<NetStart> {
         match r {
             LanRequest::Browse(on) => {
+                if fe.game.options.get("hwcNetworkSaves") != 0 {
+                    fe.game.skirmish.saved_games = self.saves.as_deref().map(saved_games).unwrap_or_default();
+                } else {
+                    fe.game.skirmish.saved_games.clear();
+                }
                 if on {
                     if self.browser.is_none() {
                         match Browser::new() {
@@ -97,9 +138,28 @@ impl LanFront {
                 // A second game on this machine takes any port, without answering the browser
                 // (an internet game is found through the lobby).
                 let discovery = (!fe.game.lan.internet).then_some(DISCOVERY_PORT);
-                let made = Session::host(&name, &game_name, &request.map, max_players, request.options.clone(), bind, discovery)
-                    .or_else(|_| Session::host(&name, &game_name, &request.map, max_players, request.options.clone(), SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0), None));
+                // A saved game started again: its seats and its file.
+                let resume = request.map.strip_prefix(hwc_ui::skirmish::SAVED_PREFIX).map(std::path::PathBuf::from).and_then(|p| Some((crate::saves::Seats::read(&p)?, std::fs::read(&p).ok()?)));
+                if request.map.starts_with(hwc_ui::skirmish::SAVED_PREFIX) && resume.is_none() {
+                    hwc_ui::lan::back_to_games(fe, "That saved game cannot be read");
+                    return None;
+                }
+                let map = resume.as_ref().map_or_else(|| request.map.clone(), |(seats, _)| seats.description.clone());
+                let max_players = resume.as_ref().map_or(max_players, |(seats, _)| seats.players.len());
+                let made = Session::host(&name, &game_name, &map, max_players, request.options.clone(), bind, discovery)
+                    .or_else(|_| Session::host(&name, &game_name, &map, max_players, request.options.clone(), SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0), None));
                 match made {
+                    Ok(mut s) if resume.is_some() => {
+                        let (seats, bytes) = resume.expect("resume");
+                        s.edit_lobby(|l| l.set_resume(hwc_net::lobby::Resume { description: seats.description.clone(), players: seats.players.clone() }));
+                        s.saved_game = Some(bytes);
+                        fe.game.lan.game_name = game_name;
+                        if let (Some(l), Some(info)) = (self.lobby.as_mut(), s.info()) {
+                            l.send(LobbyMsg::HostGame { info: info.clone(), try_direct: fe.game.lan.firewall != 1 });
+                            self.listed = Some(info);
+                        }
+                        self.session = Some(s);
+                    }
                     Ok(mut s) => {
                         s.request(LobbyRequest::Race(race_of(request.race)));
                         // The computer players take the last seats, alternating races.
@@ -166,7 +226,8 @@ impl LanFront {
                 let setup = s.start(seed, hwc_net::lockstep::DEFAULT_DELAY)?;
                 let names = s.game.as_ref().map(|g| g.names.clone()).unwrap_or_default();
                 s.poll();
-                let session = self.session.take()?;
+                let mut session = self.session.take()?;
+                let saved = session.saved_game.take();
                 self.browser = None;
                 if self.listed.take().is_some() {
                     if let Some(l) = self.lobby.as_mut() {
@@ -174,7 +235,7 @@ impl LanFront {
                     }
                 }
                 self.lobby = None;
-                return Some(NetStart { setup, names, session });
+                return Some(NetStart { setup, names, session, saved });
             }
             LanRequest::Leave => self.leave(),
             LanRequest::Login { name, password, firewall: _ } => {
@@ -404,7 +465,8 @@ impl LanFront {
         }
         match started {
             Some(Ok((setup, names))) => {
-                let session = self.session.take().expect("session");
+                let mut session = self.session.take().expect("session");
+                let saved = session.saved_game.take();
                 self.browser = None;
                 // The game leaves the lobby's list; the lobby connection goes with the game
                 // ending (players come back to log in again).
@@ -414,7 +476,7 @@ impl LanFront {
                     }
                 }
                 self.lobby = None;
-                return Some(NetStart { setup, names, session });
+                return Some(NetStart { setup, names, session, saved });
             }
             Some(Err(why)) => {
                 self.leave();

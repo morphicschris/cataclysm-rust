@@ -181,6 +181,7 @@ pub const ENTRIES: &[Entry] = &[
         3,
         Control::Toggle,
     ),
+    entry("hwcNetworkSaves", "SAVE NETWORK GAMES", 3, Control::Toggle),
     entry(
         "hwcZoomClear",
         "KEEP THE CAMERA OUT OF HULLS",

@@ -265,6 +265,9 @@ fn a_lan_game_over_tcp() {
     while !host.lobby.as_ref().unwrap().can_start() && Instant::now() < end {
         pump(&mut host, &mut client);
     }
+    // A saved game started again goes to the client in parts before the start.
+    let saved: Vec<u8> = (0..1_300_000u32).map(|i| (i * 7 % 251) as u8).collect();
+    host.saved_game = Some(saved.clone());
     let host_setup = host.start(77, DEFAULT_DELAY).expect("the game starts");
     let end = Instant::now() + Duration::from_secs(5);
     let mut client_setup = None;
@@ -277,6 +280,7 @@ fn a_lan_game_over_tcp() {
         }
     }
     let mut client_setup = client_setup.expect("the client starts");
+    assert_eq!(client.saved_game.as_deref(), Some(&saved[..]), "the saved game came whole");
     let mut host_setup = host_setup;
     assert_eq!(host_setup.local_player, 0);
     assert_eq!(client_setup.local_player, 1);

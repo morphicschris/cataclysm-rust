@@ -2968,14 +2968,20 @@ impl Game {
         description: &str,
         autosave: bool,
     ) -> Result<(), String> {
-        // A network game is not saved (its escape menu has no save).
-        if self.net.is_some() {
+        // The original's network games are not saved (their escape menu has no save);
+        // `hwcNetworkSaves` (on by default) saves them on each machine.
+        if self.net.is_some() && self.ui.fe.game.options.get("hwcNetworkSaves") == 0 {
             return Err("A network game cannot be saved.".into());
         }
         let ui = self.ui_state();
         let run = self.world.run();
         let header = crate::saves::header(run, description, autosave, self.thumb.clone());
-        crate::saves::write(path, &header, run, &ui).map_err(|e| e.to_string())
+        crate::saves::write(path, &header, run, &ui).map_err(|e| e.to_string())?;
+        // A multiplayer game's seats, for hosting it again (`crate::saves::Seats`).
+        if run.universe.mp.active {
+            let _ = crate::saves::Seats::of(&run.universe, description).write(path);
+        }
+        Ok(())
     }
 
     /// The folder this game's saves go in.

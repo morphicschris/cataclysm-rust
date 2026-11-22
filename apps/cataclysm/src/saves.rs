@@ -100,6 +100,51 @@ pub fn relink(assets: &Assets, statics: Arc<StaticWorld>, mission: u32) -> Resul
     Ok(r)
 }
 
+/// A multiplayer game's seats, kept beside its save (`<save>.hwcseats`), so the host can offer
+/// it again for the same seats without reading the whole game: the map's title, and per
+/// player its race and whether a computer plays it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Seats {
+    pub description: String,
+    pub players: Vec<(hwc_sim::statics::ShipRace, bool)>,
+}
+
+impl Seats {
+    pub fn of(u: &hwc_sim::Universe, description: &str) -> Seats {
+        let n = u.mp.num_players.min(u.players.len());
+        Seats { description: description.to_string(), players: (0..n).map(|p| (u.players[p].race, u.base.players.get(p).is_some_and(|b| b.ai))).collect() }
+    }
+
+    pub fn path(save: &Path) -> PathBuf {
+        save.with_extension("hwcseats")
+    }
+
+    /// One line for the description, then one per player: `beast` or `somtaaw`, and `computer`
+    /// or `human`.
+    pub fn write(&self, save: &Path) -> std::io::Result<()> {
+        let mut t = format!("{}\n", self.description.replace('\n', " "));
+        for (race, cpu) in &self.players {
+            let r = if *race == hwc_sim::statics::ShipRace::Beast { "beast" } else { "somtaaw" };
+            t.push_str(&format!("{r} {}\n", if *cpu { "computer" } else { "human" }));
+        }
+        std::fs::write(Self::path(save), t)
+    }
+
+    pub fn read(save: &Path) -> Option<Seats> {
+        let t = std::fs::read_to_string(Self::path(save)).ok()?;
+        let mut lines = t.lines();
+        let description = lines.next()?.to_string();
+        let players: Vec<_> = lines
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| {
+                let race = if l.starts_with("beast") { hwc_sim::statics::ShipRace::Beast } else { hwc_sim::statics::ShipRace::Somtaaw };
+                (race, l.ends_with("computer"))
+            })
+            .collect();
+        (players.len() >= 2).then_some(Seats { description, players })
+    }
+}
+
 /// The description a saved game's header holds.
 pub fn read_description(path: &Path) -> Option<String> {
     save::read_header(path).ok().map(|h| h.description)

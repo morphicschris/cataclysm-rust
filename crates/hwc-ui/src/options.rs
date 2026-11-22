@@ -162,6 +162,10 @@ pub const DEFAULTS: &[(&str, i32)] = &[
     // 1: the Alt focus recentres on the ships at the current zoom distance; 0: the
     // original's close-up on them (`--alt-focus`).
     ("hwcAltFocusKeepsZoom", 1),
+    // 1: a network game can be saved from the escape menu, and the host can start a saved one
+    // again for the same players (a user-requested addition); 0: the original's menu without
+    // saving.
+    ("hwcNetworkSaves", 1),
     // 1: the closest zoom on focused ships also keeps the near clip plane outside their
     // hulls; 0: the original's limit alone (`--zoom-limit`).
     ("hwcZoomClear", 1),

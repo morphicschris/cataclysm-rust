@@ -65,12 +65,24 @@ pub struct Scenario {
     pub settings: Option<GameType>,
 }
 
+/// The name a saved network game has in the scenario list (followed by its file), when the
+/// host offers to start it again (`hwcNetworkSaves`).
+pub const SAVED_PREFIX: &str = "\u{1}save:";
+
+/// Whether a scenario of the list is a saved game.
+pub fn is_saved(s: &Scenario) -> bool {
+    s.name.starts_with(SAVED_PREFIX)
+}
+
 /// The skirmish screens' state (`tpGameCreated`, the picked scenario and race).
 #[derive(Debug, Clone, Default)]
 pub struct SkirmishUi {
     pub loaded: bool,
     pub types: Vec<GameType>,
     pub scenarios: Vec<Scenario>,
+    /// Saved multiplayer games a network host can start again (the game fills it in); they
+    /// join the scenario list on the network game's options only.
+    pub saved_games: Vec<Scenario>,
     /// The picked scenario (`spCurrentSelected`).
     pub scenario: usize,
     /// The row of the scenario list while it is open.
@@ -288,6 +300,9 @@ pub fn register(fe: &mut Fe) {
 fn load(fe: &mut Fe) {
     let res = fe.resources().clone();
     fe.game.skirmish.load(&|p| res.read(p));
+    let s = &mut fe.game.skirmish;
+    s.scenarios.retain(|x| !is_saved(x));
+    s.scenario = s.scenario.min(s.scenarios.len().saturating_sub(1));
 }
 
 /// `mgSkirmish`: one CPU opponent, the Basic tab.

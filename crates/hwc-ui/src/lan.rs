@@ -533,6 +533,10 @@ fn create_game(fe: &mut Fe, call: &Call) {
     let res = fe.resources().clone();
     fe.game.skirmish.load(&|p| res.read(p));
     let s = &mut fe.game.skirmish;
+    // Saved network games can be started again: they follow the maps.
+    s.scenarios.retain(|x| !crate::skirmish::is_saved(x));
+    let saved = s.saved_games.clone();
+    s.scenarios.extend(saved);
     s.options.num_computers = 0;
     if fe.game.lan.game_name.is_empty() {
         let who = fe.game.skirmish.name.clone();

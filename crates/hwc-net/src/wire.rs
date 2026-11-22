@@ -36,6 +36,9 @@ pub enum Msg {
     /// A line of the running game's chat from a player to the players of the mask
     /// (`sendChatMessage`).
     GameChat { from: u8, to: u16, text: String },
+    /// A part of the saved game the host starts again (before [`Msg::Start`]): every machine
+    /// loads the same file.
+    SavedGame { part: u32, parts: u32, bytes: Vec<u8> },
 }
 
 /// The message with its length in front.
