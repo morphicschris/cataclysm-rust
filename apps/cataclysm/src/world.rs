@@ -1587,6 +1587,27 @@ impl World {
     /// the far clip distance of the eye when the local player's sensors see it now (the
     /// sensors manager's fog test). The original only draws its render list, around the
     /// look-at point the player's own ships see, so the far view keeps to what they see.
+    /// The ships in the render list (what `soundEventUpdate` walks), nearest the camera first.
+    pub fn render_list_ships(&self) -> Vec<hwc_sim::ShipId> {
+        let u = self.universe();
+        let eye = self.camera.eye();
+        let mut v: Vec<(f32, hwc_sim::ShipId)> = u
+            .ship_list
+            .iter()
+            .filter_map(|&id| {
+                let s = u.ship(id)?;
+                if s.flags & (hwc_sim::object::sof::HIDE | hwc_sim::object::sof::DEAD) != 0 {
+                    return None;
+                }
+                let p = s.posinfo.position;
+                let p = Vec3::new(p.x, p.y, p.z);
+                self.ship_in_view(s, p).then(|| ((p - eye).length_squared(), id))
+            })
+            .collect();
+        v.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.0.cmp(&b.1.0)));
+        v.into_iter().map(|(_, id)| id).collect()
+    }
+
     fn ship_in_view(&self, s: &hwc_sim::object::Ship, position: Vec3) -> bool {
         // The sensors manager draws its ships its own way, from its own camera.
         if self.sensors_open {

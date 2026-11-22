@@ -76,9 +76,7 @@ a non-ship target of a ship class). The Beast carrier and the processors doing n
 - The Beast player's build and research managers on a real skirmish level:
   `campaign_shots::skirmish_plays` (40a, 40b).
 
-Found while checking, not ported: the per-ship part of `soundEventUpdate` (0x517e30: engine hums,
-ambient, damage and the special loops in `SOUNDEVENT +0x10`, which `RammingFrigateSetState` stops
-when it starts pushing) has no port, so no ship has engine sounds.
+Found while checking, since ported (fourth pass): the per-ship part of `soundEventUpdate` (0x517e30).
 
 ## Done in the fourth pass (the gap audit's list)
 
@@ -136,10 +134,32 @@ Multiplayer, same pass:
   field, or docking for `UpgradeByDocking` types when idle. Test
   `skirmish::computer_ships_take_their_upgrades`.
 
+The last three, same pass:
+
+- `processAttackToDo`'s fog-of-war check: an attack none of whose targets the player sees ends as
+  if they were gone (crystals and mines always count; ships KAS handed over without control go
+  on). In a network game the machine whose fog it is sends a halt (`clWrapHalt`), once per
+  attack. Test `attack_move::attacks_end_when_the_targets_are_in_the_fog`.
+- The drop question (`utyStartDroppedDialog`, `Player_Drop`): the host is asked about a player who
+  keeps the game waiting 25 s; Drop lets them go, Keep waiting asks again 25 s later.
+- Saving network games (`hwcNetworkSaves`, a user-requested addition; the original's network
+  games have no save): every machine saves; the host's map list offers the saves again, the lobby
+  takes their seats, and the host sends the file to everyone at the start
+  (`multiplayer::resume_as` makes it each machine's own). Tests `lobby::a_saved_game_fixes_the_seats`,
+  `skirmish::a_saved_network_game_resumes_the_same_on_every_machine`.
+- The per-ship half of `soundEventUpdate` (`apps/cataclysm/src/ship_audio.rs`, the state it reads in
+  `hwc_sim::sound_state`): engines (the 5 strike craft / 3 capital ship limit, when strike craft are
+  heard by their orders, the engine-upgrade sound, the doppler), the ambience by health
+  (construction and retrofit sounds), the random ambience, the special loops of the Mimic, Leech,
+  rammer, workers, sentinel fields, Siege Cannon, cloakers, gravity wells, salvage corvettes,
+  slipgates, crystals and the Nomad Moon, the EMP and flicker loops and the hyperspace sounds. Not
+  modelled: the overlap with nearer ships (`rndComputeOverlap`; coverage is 0 throughout the sound
+  code), the gun gimbal and burst loops, the dRKO's and the Advance Support Frigate's loops (state
+  not identified / never started in the original). Test `audio::ship_loop_tests::ships_play_their_engines`.
+
 Checked and not gaps: `tacticsShipDied` and the retaliation list (`AttackMemory`, 0xa07f00) are
 never filled in Cataclysm, so there is nothing to port. HW1's evasive retreat in
-`ApplyDamageToTarget` is the 0x525030 check above. Still open from that list: the fog-of-war
-target check at the top of `processAttackToDo` (every target counts as visible here).
+`ApplyDamageToTarget` is the 0x525030 check above. 
 
 ## Still open
 

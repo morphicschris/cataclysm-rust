@@ -3283,6 +3283,24 @@ impl Game {
                 !self.paused,
                 self.world.universe(),
             );
+            // The ships' engines and loops, while the main view shows (`soundEventUpdate`
+            // returns in the sensors manager), not while paused.
+            if self.sensors.is_open() || self.paused {
+                a.stop_ship_loops();
+            } else {
+                let ships = self.world.render_list_ships();
+                let run = self.world.mission_run();
+                let hs = |id: ShipId| run.map_or(0, |r| r.game.hyper.hs_state(id));
+                let u = self.world.universe();
+                let cx = crate::ship_audio::Context {
+                    ships: &ships,
+                    local: player(),
+                    single_player: u.single_player,
+                    mission: u.base.options.mission.max(0) as u32,
+                    hs_state: &hs,
+                };
+                a.ship_loops(u, &cx);
+            }
         }
         for e in std::mem::take(&mut self.ping_sounds) {
             sound(audio, e);

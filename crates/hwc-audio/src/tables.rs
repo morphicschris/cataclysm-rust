@@ -266,6 +266,27 @@ pub struct Tweaks {
     pub music_maxbattle_vol: f32,
     pub music_minbattle_vol: f32,
     pub random_ambience_minfreq: f32,
+    /// `RANDOM_AMBIENCE_ADDRANDOM`: hundredths of a second added at random to the wait.
+    pub random_ambience_addrandom: i32,
+    /// `SFX_NIS_FLOAT_VELOCITY`: in a cutscene, strike craft slower than this are silent.
+    pub sfx_nis_float_velocity: f32,
+    /// `SFX_DAMAGERATIO_LIGHT` / `MEDIUM` / `HEAVY`: health ratios of the damage ambiences.
+    pub sfx_damage_ratio: [f32; 3],
+    /// `FIGHTER_VELOCITY_LOWPITCH` / `HIGHPITCH`, `CORVETTE_...`.
+    pub fighter_pitch: (f32, f32),
+    pub corvette_pitch: (f32, f32),
+    /// `FIGHTER_DOPPLER_SCALE`, `LOW`, `HIGH`, `USEVELOCITY` (and the corvettes').
+    pub fighter_doppler: Doppler,
+    pub corvette_doppler: Doppler,
+}
+
+/// The fake doppler of a kind of ship (`soundshipheading`'s inputs).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Doppler {
+    pub scale: f32,
+    pub low: usize,
+    pub high: usize,
+    pub use_velocity: bool,
 }
 
 impl Default for Tweaks {
@@ -292,6 +313,13 @@ impl Default for Tweaks {
             music_maxbattle_vol: 0.9,
             music_minbattle_vol: 0.3,
             random_ambience_minfreq: 1.5,
+            random_ambience_addrandom: 500,
+            sfx_nis_float_velocity: 0.0,
+            sfx_damage_ratio: [0.6, 0.4, 0.2],
+            fighter_pitch: (0.5, 5.0),
+            corvette_pitch: (0.4, 1.0),
+            fighter_doppler: Doppler { scale: 0.8, low: 2, high: 3, use_velocity: true },
+            corvette_doppler: Doppler { scale: 0.5, low: 0, high: 5, use_velocity: false },
         }
     }
 }
@@ -331,6 +359,27 @@ impl Tweaks {
         f("MUSIC_MAXBATTLE_VOL", &mut t.music_maxbattle_vol);
         f("MUSIC_MINBATTLE_VOL", &mut t.music_minbattle_vol);
         f("RANDOM_AMBIENCE_MINFREQ", &mut t.random_ambience_minfreq);
+        i("RANDOM_AMBIENCE_ADDRANDOM", &mut t.random_ambience_addrandom);
+        f("SFX_NIS_FLOAT_VELOCITY", &mut t.sfx_nis_float_velocity);
+        f("SFX_DAMAGERATIO_LIGHT", &mut t.sfx_damage_ratio[0]);
+        f("SFX_DAMAGERATIO_MEDIUM", &mut t.sfx_damage_ratio[1]);
+        f("SFX_DAMAGERATIO_HEAVY", &mut t.sfx_damage_ratio[2]);
+        f("FIGHTER_VELOCITY_LOWPITCH", &mut t.fighter_pitch.0);
+        f("FIGHTER_VELOCITY_HIGHPITCH", &mut t.fighter_pitch.1);
+        f("CORVETTE_VELOCITY_LOWPITCH", &mut t.corvette_pitch.0);
+        f("CORVETTE_VELOCITY_HIGHPITCH", &mut t.corvette_pitch.1);
+        for (prefix, d) in [("FIGHTER", &mut t.fighter_doppler), ("CORVETTE", &mut t.corvette_doppler)] {
+            f(&format!("{prefix}_DOPPLER_SCALE"), &mut d.scale);
+            let mut v = d.low as i32;
+            i(&format!("{prefix}_DOPPLER_LOW"), &mut v);
+            d.low = v.max(0) as usize;
+            let mut v = d.high as i32;
+            i(&format!("{prefix}_DOPPLER_HIGH"), &mut v);
+            d.high = v.max(0) as usize;
+            if let Some(b) = script.get(&format!("{prefix}_DOPPLER_USEVELOCITY")).and_then(|e| e.bool()) {
+                d.use_velocity = b;
+            }
+        }
         t
     }
 

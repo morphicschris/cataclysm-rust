@@ -240,6 +240,11 @@ fn state_of(u: &Universe, id: ShipId) -> u8 {
     spec(u, id).map_or(state::NONE, |m| m.state)
 }
 
+/// The disguise state (`ship+0x760`, see [`state`]).
+pub fn state_code(u: &Universe, id: ShipId) -> u8 {
+    state_of(u, id)
+}
+
 /// Disguised and in a sphere formation: the ship joins the ram (the formation's attack).
 fn sphere_ram(u: &mut Universe, id: ShipId) -> bool {
     if state_of(u, id) != state::DISGUISED {

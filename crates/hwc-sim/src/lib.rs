@@ -78,6 +78,7 @@ pub mod save;
 pub mod ships;
 pub mod shockwave;
 pub mod skirmish;
+pub mod sound_state;
 pub mod speech;
 pub mod statics;
 pub mod tactics;

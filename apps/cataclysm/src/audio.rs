@@ -500,6 +500,23 @@ impl Audio {
         self.system.update(running);
     }
 
+    /// The per-ship engines, ambiences and loops of this frame (`soundEventUpdate`'s ship
+    /// half, [`crate::ship_audio`]).
+    pub fn ship_loops(&mut self, u: &Universe, cx: &crate::ship_audio::Context) {
+        crate::ship_audio::update(&mut self.system, &mut self.ships, u, cx);
+    }
+
+    /// Every ship loop stops (the sensors manager or a manager screen took the view).
+    pub fn stop_ship_loops(&mut self) {
+        for s in self.ships.values_mut() {
+            for h in [&mut s.engine, &mut s.special, &mut s.ambient, &mut s.damage, &mut s.random, &mut s.hyperspace] {
+                self.system.stop_handle(h, 0.0);
+            }
+            s.engine_state = -1;
+            s.last_ambient = -1;
+        }
+    }
+
     /// A mission speech event on the intel stream; its subtitles and length come back.
     pub fn mission_speech(&mut self, event: u32, variable: i32) -> Option<SpeechStarted> {
         self.system.play_speech(event, variable, -1, 0)
@@ -660,8 +677,9 @@ impl Audio {
                     position,
                     ..
                 } => {
+                    // The ship's sounds stop with it (`soundEventShipRemove`).
                     if let Some(mut slot) = self.ships.remove(ship) {
-                        self.system.stop_burst(&mut slot);
+                        crate::ship_audio::stop_all(&mut self.system, &mut slot);
                     }
                     if !stand_ins {
                         continue;
@@ -915,5 +933,58 @@ mod tests {
         assert_eq!(queued(&audio), once, "the repeat was queued");
         audio.fleet_speech(event, 2);
         assert!(queued(&audio) > once, "another group's callout was dropped");
+    }
+}
+
+#[cfg(test)]
+mod ship_loop_tests {
+    use super::*;
+    use hwc_math::Vector;
+    use hwc_sim::harness::{Order, Run, Scenario, Spawn};
+    use hwc_sim::statics::{LoadOptions, ShipRace, ShipType, StaticWorld};
+
+    /// `soundEventUpdate`'s ship half: a moving destroyer and fighters near the camera get
+    /// their engines (and an ambience); the engine stops when the ships stop.
+    #[test]
+    fn ships_play_their_engines() {
+        let Some(Ok(g)) = GameData::from_env() else {
+            eprintln!("skipped: no game data");
+            return;
+        };
+        let src = hwc_sim::mission::GameDataSource(&g);
+        let statics = std::sync::Arc::new(StaticWorld::load_from(&src, LoadOptions::default()));
+        let tweaks = hwc_sim::SimTweaks::load(&src);
+        let Ok(mut audio) = Audio::open(g, false) else {
+            eprintln!("skipped: no sound data");
+            return;
+        };
+        audio.set_in_game(true);
+        let spawns = vec![
+            Spawn { ship_type: ShipType::sDestroyer, player: 0, position: Vector::new(0.0, 0.0, 0.0) },
+            Spawn { ship_type: ShipType::sAcolyte, player: 0, position: Vector::new(300.0, 400.0, 0.0) },
+        ];
+        let orders = vec![(2, Order::Move { ships: vec![0, 1], mode: 0, waypoints: vec![Vector::new(20000.0, 0.0, 0.0)] })];
+        let sc = Scenario { name: "engines", players: vec![ShipRace::Somtaaw], spawns, orders, resources: Vec::new(), resource_units: Vec::new() };
+        let mut run = Run::new(statics, tweaks, sc).unwrap();
+        let ids = run.ids.clone();
+        let mut heard = [false; 2];
+        let mut ambience = false;
+        for _ in 0..16 * 8 {
+            run.step();
+            let u = &run.universe;
+            let p = u.ship(ids[0]).unwrap().posinfo.position;
+            audio.game_update([p.x - 1500.0, p.y - 1500.0, p.z + 600.0], [p.x, p.y, p.z], true, u);
+            let hs = |_: ShipId| 0u32;
+            let cx = crate::ship_audio::Context { ships: &ids, local: 0, single_player: false, mission: 0, hs_state: &hs };
+            audio.ship_loops(u, &cx);
+            for (i, id) in ids.iter().enumerate() {
+                heard[i] |= audio.ships.get(id).is_some_and(|s| s.engine >= 0);
+            }
+            ambience |= audio.ships.get(&ids[0]).is_some_and(|s| s.ambient >= 0);
+        }
+        println!("engines heard: {heard:?}, destroyer ambience {ambience}");
+        assert!(heard[0], "the destroyer's engine plays while it moves");
+        assert!(heard[1], "the acolyte's engine plays while it moves");
+        assert!(ambience, "and the destroyer's ambience");
     }
 }

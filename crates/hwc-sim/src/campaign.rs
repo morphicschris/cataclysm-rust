@@ -196,6 +196,11 @@ impl HyperState {
         self.ships.entry(id).or_default()
     }
 
+    /// A ship's `hsState` (3 slicing into hyperspace, 4 slicing out of it), for its sound.
+    pub fn hs_state(&self, id: ShipId) -> u32 {
+        self.ships.get(&id).map_or(0, |r| r.hs_state)
+    }
+
     pub(crate) fn get(&self, id: ShipId) -> ShipHs {
         self.ships.get(&id).copied().unwrap_or_default()
     }

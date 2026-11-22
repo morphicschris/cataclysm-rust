@@ -146,18 +146,50 @@ impl Default for Emitter {
 }
 
 /// Per-ship sound handles the game keeps in each ship (the original `SOUNDEVENT` struct).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ShipSounds {
     pub engine: i32,
     pub engine_starting: bool,
     pub gun: i32,
     pub burst: i32,
     pub burst_firing: bool,
+    /// The rest of the ship's `SOUNDEVENT` (ship +0x448), kept by the per-frame update
+    /// (`soundEventUpdate`): the engine's state (-1 off, 2 starting, 4 running), the ambience,
+    /// the second loop (infection or the +0x528 loop), the special loop, the hyperspace sound,
+    /// the random ambience and when the next may play, the ambience event playing, and a
+    /// slipgate's last state (`actorNum`).
+    pub engine_state: i32,
+    pub ambient: i32,
+    pub damage: i32,
+    pub special: i32,
+    pub hyperspace: i32,
+    pub random: i32,
+    pub next_random: f32,
+    pub last_ambient: i32,
+    pub gate_state: i32,
+    /// The gun whose burst loop plays (`SOUNDEVENT.gun`).
+    pub burst_gun: usize,
 }
 
 impl Default for ShipSounds {
     fn default() -> Self {
-        Self { engine: NO_HANDLE, engine_starting: false, gun: NO_HANDLE, burst: NO_HANDLE, burst_firing: false }
+        Self {
+            engine: NO_HANDLE,
+            engine_starting: false,
+            gun: NO_HANDLE,
+            burst: NO_HANDLE,
+            burst_firing: false,
+            engine_state: -1,
+            ambient: NO_HANDLE,
+            damage: NO_HANDLE,
+            special: NO_HANDLE,
+            hyperspace: NO_HANDLE,
+            random: NO_HANDLE,
+            next_random: 0.0,
+            last_ambient: -1,
+            gate_state: 0,
+            burst_gun: 0,
+        }
     }
 }
 
@@ -471,6 +503,81 @@ impl SoundSystem {
     ) -> i32 {
         let Some(p) = self.bank(bank).patch(patch).cloned() else { return NO_HANDLE };
         self.mixer.lock().unwrap().play(&p, eq, -1.0, pan, prio, volume, false, fade_in, false)
+    }
+
+    /// `SEcalcvol`: the volume and EQ of distance-table `row` at `distance`.
+    pub fn row_volume(&self, row: usize, distance: f32) -> (i16, Option<Eq>) {
+        self.atten(row, distance)
+    }
+
+    /// `SEinrange`: within the range of distance-table `row`.
+    pub fn row_in_range(&self, row: usize, distance: f32) -> bool {
+        self.data.tables.in_range(row, distance)
+    }
+
+    /// The number of distance-table rows.
+    pub fn rows(&self) -> usize {
+        self.data.tables.rows()
+    }
+
+    /// `splayFPRVL` of a ship sound: the common table's `object` (a ship type) or, for
+    /// `common == false`, the ship table's single object; `event` is the table's event index.
+    #[allow(clippy::too_many_arguments)]
+    pub fn play_ship_sound(&mut self, common: bool, object: usize, event: u32, freq: f32, prio: i32, volume: i16, eq: Option<&Eq>, pan: i16, start_at_loop: bool, fade_in: bool) -> i32 {
+        if !self.sfx_enabled {
+            return NO_HANDLE;
+        }
+        let data = self.data.clone();
+        let lut = if common { &data.ship_cmn_events } else { &data.ship_events };
+        let p = self.pick_patch(lut, if common { object } else { 0 }, event);
+        let Some(p) = self.bank(BankKind::Ships).patch(p).cloned() else { return NO_HANDLE };
+        self.mixer.lock().unwrap().play(&p, eq, freq, pan, prio, volume, start_at_loop, fade_in, false)
+    }
+
+    /// The burst loop of a gun sound type (`splayFPRVL` on the gun bank), or of the special
+    /// gun table's `special` event for the ships with their own.
+    #[allow(clippy::too_many_arguments)]
+    pub fn play_burst(&mut self, gun_sound_type: usize, special: Option<u32>, volume: i16, eq: Option<&Eq>, pan: i16) -> i32 {
+        let data = self.data.clone();
+        let p = match special {
+            Some(ev) => self.pick_patch(&data.gun_spec_events, 0, event::GUN_SPEC + ev),
+            None => self.pick_patch(&data.gun_events, gun_sound_type, event::GUN_FIRE_LOOPED),
+        };
+        let Some(p) = self.bank(BankKind::Guns).patch(p).cloned() else { return NO_HANDLE };
+        self.mixer.lock().unwrap().play(&p, eq, -1.0, pan, priority::MAX, volume, true, true, false)
+    }
+
+    /// `soundvolumeF`, `soundpanF` and `soundequalize` on a playing voice.
+    pub fn retune(&mut self, handle: i32, volume: i16, pan: i16, eq: Option<&Eq>) {
+        let mut m = self.mixer.lock().unwrap();
+        m.set_volume(handle, volume, 0.0);
+        m.set_pan(handle, pan, 0.0);
+        if let Some(eq) = eq {
+            m.set_eq(handle, eq);
+        }
+    }
+
+    /// `soundfrequency`.
+    pub fn set_frequency(&mut self, handle: i32, freq: f32) {
+        self.mixer.lock().unwrap().set_frequency(handle, freq);
+    }
+
+    /// `soundover`: the voice has finished (or never played).
+    pub fn is_over(&self, handle: i32) -> bool {
+        handle == NO_HANDLE || self.mixer.lock().unwrap().is_over(handle)
+    }
+
+    /// `soundstop` with a fade in seconds; the handle becomes [`NO_HANDLE`].
+    pub fn stop_handle(&mut self, handle: &mut i32, fade: f32) {
+        if *handle >= 0 {
+            self.mixer.lock().unwrap().stop(*handle, fade);
+        }
+        *handle = NO_HANDLE;
+    }
+
+    /// A random number from the sound's own stream (`ranRandomFn` in the sound code).
+    pub fn random(&mut self) -> u32 {
+        self.rng_sound.next_u32()
     }
 
     fn in_game(&self) -> bool {

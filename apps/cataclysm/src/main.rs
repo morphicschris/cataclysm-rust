@@ -60,6 +60,7 @@ mod saves;
 #[cfg(test)]
 mod screen_shots;
 mod sensors;
+mod ship_audio;
 mod sentinel_field;
 mod ship_preview;
 #[cfg(test)]
