@@ -10,6 +10,8 @@
 //!   cruisers, carriers and mothership infect. In multiplayer games they also pick fights with
 //!   the enemies of their computer player (its primary enemy, whoever shot at them, or anyone
 //!   per the player's bigotry).
+//! * Every 256 frames a computer ship that can be upgraded is: on the spot, or by docking for
+//!   the ships upgraded that way, when idle.
 
 use hwc_math::fpu::{ld, st};
 use hwc_math::random::RAN_AI_PLAYER;
@@ -96,9 +98,20 @@ pub fn update(u: &mut Universe, id: ShipId) {
     }
     let number = u32::from(s.id.0);
     let counter = u.update_counter;
-    // (Every 256 frames a computer ship that can be upgraded goes to be upgraded; the upgrade
-    // command is not modelled.)
-    let _ = UPGRADE_RATE;
+    // Every 256 frames a computer ship that can take an upgrade gets it: in the field
+    // (`clWrapUpgrade`), or by docking (`UpgradeByDocking`) when it has nothing else to do.
+    if UPGRADE_RATE & counter == number & UPGRADE_RATE && crate::upgrade::can_upgrade(u, id) {
+        let by_dock = u.statics.ship(s.ship_type).is_some_and(|st| st.upgrade_by_docking);
+        if !by_dock {
+            crate::upgrade::cl_upgrade(u, &[id]);
+        } else {
+            let idle = u.ships.ship(id).command.and_then(|c| u.commands.get(c)).is_none_or(|c| c.order == crate::command::order::NULL || c.order == crate::command::order::MILITARY_PARADE);
+            if idle {
+                crate::dock::cl_dock(u, &[id], crate::dock::purpose::DOCK, None);
+            }
+        }
+    }
+    let s = u.ships.ship(id);
     if DECISION_RATE & counter != number & DECISION_RATE {
         return;
     }

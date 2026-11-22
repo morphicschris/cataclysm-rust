@@ -117,6 +117,25 @@ when it starts pushing) has no port, so no ship has engine sounds.
   warp makes two. `Carry::warp` now gives one; `Carry::warp_original` (or `HWC_WARP_ORIGINAL=1`
   in the game) keeps the list as it is.
 
+Multiplayer, same pass:
+
+- Alliances (`allianceSetAlliance` 0x420a40, `hwc_sim::alliance`): forming sets both players'
+  masks (not a dead player's), tells the local player, and drops attack and passive-attack
+  targets between the new allies; breaking clears them. In a network game allies of the local
+  player see through its fog grid (`fowGetPlayerGrid`). The asking is a game chat line to the
+  other player (`sendAllianceRequest`); the alliance forms once both have asked within 1440
+  updates (`allianceFormWith`, `allianceFormRequestRecievedCB`). Computer players never answer,
+  as in the original.
+- RU transfers (`clRUTransfer` 0x445430): the RUs and the given/received statistics (save version
+  19), the voice and "Recieved %d RUs from %s!".
+- Both are lockstep orders (`Order::SetAlliance`, `Order::RuTransfer`). The right-click menu has
+  Form Alliance, Break Alliance and Transfer RUs with a player submenu (`pmProcessClick` items
+  0x15..0x17); Transfer RUs takes the amount in the chat line (`gcRUTransferStart`).
+  Test `skirmish::alliances_and_ru_transfers`.
+- Computer players take their upgrades (`univShipAutoBehaviourUpdate`, every 256 frames): in the
+  field, or docking for `UpgradeByDocking` types when idle. Test
+  `skirmish::computer_ships_take_their_upgrades`.
+
 Checked and not gaps: `tacticsShipDied` and the retaliation list (`AttackMemory`, 0xa07f00) are
 never filled in Cataclysm, so there is nothing to port. HW1's evasive retreat in
 `ApplyDamageToTarget` is the 0x525030 check above. Still open from that list: the fog-of-war

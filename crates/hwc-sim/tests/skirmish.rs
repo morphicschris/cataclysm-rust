@@ -970,3 +970,31 @@ fn alliances_and_ru_transfers() {
     assert!(!u.players[0].is_ally(1) && !u.players[1].is_ally(0), "the alliance is broken");
     assert!(u.players[0].is_ally(0), "a player stays its own ally");
 }
+
+/// `univShipAutoBehaviourUpdate`'s upgrade: every 256 frames a computer player's ship that can
+/// take an upgrade takes it (in the field, or docking when it is upgraded that way).
+#[test]
+fn computer_ships_take_their_upgrades() {
+    let Some(d) = data() else { return };
+    let src = GameDataSource(&d.gd);
+    let mut run = SkirmishRun::start(d.statics.clone(), d.tweaks.clone(), &src, setup("Coldwar2", &[ShipRace::Somtaaw, ShipRace::Somtaaw], default_game(d), 5)).expect("start");
+    run.step();
+    let u = &mut run.universe;
+    u.base.players[1].tech.mode = hwc_sim::base::Techs::MODE_ALL;
+    hwc_sim::upgrade::player_update_from_research(u, 1);
+    let ships: Vec<_> = u.ship_list.iter().copied().filter(|&id| u.ships.ship(id).player == 1 && hwc_sim::upgrade::can_upgrade(u, id)).collect();
+    assert!(!ships.is_empty(), "something of the computer's can be upgraded");
+    let mut taken = std::collections::BTreeSet::new();
+    for _ in 0..300 {
+        run.step();
+        let u = &run.universe;
+        for &id in &ships {
+            let docking = u.ships.get(id).and_then(|s| s.command).and_then(|c| u.commands.get(c)).is_some_and(|c| c.order == hwc_sim::command::order::DOCK);
+            if u.ships.get(id).is_some_and(|s| s.base.upgrading) || docking || !hwc_sim::upgrade::can_upgrade(u, id) {
+                taken.insert(id);
+            }
+        }
+    }
+    println!("{} of {} upgradeable computer ships went for their upgrades", taken.len(), ships.len());
+    assert_eq!(taken.len(), ships.len(), "every one within 256 frames");
+}
