@@ -62,6 +62,9 @@ pub enum SimEvent {
     /// A ship gained a veterancy level.
     Upgraded { ship: ShipId, level: u32 },
 
+    /// `soundEventBurstStop`: the ship's burst-fire or beam loop stops (an attack ends or
+    /// changes target, a burst runs out, a beam ends). Appended last: events are saved.
+    BurstStop { ship: ShipId },
 }
 
 /// Events of the missile, special-ability, cloak and fog code (kept apart from [`SimEvent`] so
@@ -677,6 +680,7 @@ impl Universe {
                     g.burst_state = 2;
                     s.burst_firing = false;
                     g.burst_start_time = now;
+                    self.events.push(SimEvent::BurstStop { ship: id });
                 }
             }
         }
@@ -699,4 +703,10 @@ impl Universe {
             .map(|&id| ObjRef::Ship(id))
             .collect();
     }
+}
+
+/// `soundEventBurstStop` (0x51c830) from the simulation: the front end stops the ship's
+/// burst-fire or beam loop.
+pub fn burst_stop(u: &mut Universe, ship: ShipId) {
+    u.events.push(SimEvent::BurstStop { ship });
 }

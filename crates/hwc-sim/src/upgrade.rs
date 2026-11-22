@@ -108,6 +108,7 @@ pub fn apply_to_ship(ship: &mut Ship, base: &BaseState, stat: &ShipStaticInfo) {
 
 /// `suShipApplyUpgrades` on a ship in the universe.
 pub fn apply_upgrades(u: &mut Universe, id: ShipId) {
+    crate::universe::burst_stop(u, id);
     let statics = u.statics.clone();
     let Some(t) = u.ships.get(id).map(|s| s.ship_type) else { return };
     let Some(stat) = statics.ship(t) else { return };

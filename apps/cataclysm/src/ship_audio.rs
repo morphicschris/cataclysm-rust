@@ -271,9 +271,9 @@ fn gimbals(sys: &mut SoundSystem, snd: &mut ShipSounds, u: &Universe, id: ShipId
 }
 
 /// The burst-fire loop (B8): at most four ships' are heard; each keeps playing while the ship
-/// fires (started again if it ran out) and stops when it leaves the range, the ship breaks
-/// off (`aistateattack` 3), or its gun has not fired for two seconds (the original stops it
-/// from the command layer as attacks end, `soundEventBurstStop`).
+/// fires (started again if it ran out) and stops when it leaves the range or the ship breaks
+/// off (`aistateattack` 3); the simulation stops it as bursts, beams and attacks end
+/// (`SimEvent::BurstStop`).
 #[allow(clippy::too_many_arguments)]
 fn burst(sys: &mut SoundSystem, snd: &mut ShipSounds, u: &Universe, id: ShipId, dist: f32, pos: [f32; 3], cov: f32, bursts: &mut usize) {
     if !snd.burst_firing {
@@ -288,12 +288,11 @@ fn burst(sys: &mut SoundSystem, snd: &mut ShipSounds, u: &Universe, id: ShipId, 
     };
     *bursts += 1;
     let gst = hwc_sim::gun::static_bullet_type(gs, false) as usize;
-    let quiet = u.total_time_elapsed - g.last_time_fired > 2.0;
     if *bursts > MAX_BURSTS || !sys.row_in_range(gst + GUN_SHOT, dist) {
         stop(sys, &mut snd.burst, 0.0);
         return;
     }
-    if s.ai_state_attack == 3 || quiet {
+    if s.ai_state_attack == 3 {
         sys.stop_burst(snd);
         return;
     }

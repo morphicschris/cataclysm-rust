@@ -1132,6 +1132,9 @@ pub fn process_attack_to_do_in_formation(u: &mut Universe, cid: CommandId) -> bo
         return all;
     }
     if guard_conditions_check(u, cid) {
+        for &id in &sel {
+            crate::universe::burst_stop(u, id);
+        }
         return true;
     }
     let counter = u.update_counter;
@@ -1145,6 +1148,7 @@ pub fn process_attack_to_do_in_formation(u: &mut Universe, cid: CommandId) -> bo
             leader_target = target;
         }
         if target.is_none() {
+            crate::universe::burst_stop(u, id);
             if i == 0 {
                 let t = attack_closest_opponent(u, id, &cmd.attack_targets);
                 set_target(u, id, t);
@@ -2552,6 +2556,7 @@ fn process_attack_to_do(u: &mut Universe, cid: CommandId) -> bool {
         for &id in &cmd.selection {
             let s = u.ships.ship_mut(id);
             s.holding_pattern_pos = s.posinfo.position;
+            crate::universe::burst_stop(u, id);
         }
         let all_small = cmd.selection.iter().all(|&id| {
             let c = u.statics.ship(u.ships.ship(id).ship_type).and_then(|s| s.ship_class);
@@ -2577,6 +2582,9 @@ fn process_attack_to_do(u: &mut Universe, cid: CommandId) -> bool {
         return true;
     }
     if guard_conditions_check(u, cid) {
+        for &id in &cmd.selection {
+            crate::universe::burst_stop(u, id);
+        }
         return true;
     }
     // Attacking on the move: the ships fly their move and only fire (`CustShipAttackPassive`).
@@ -2602,6 +2610,7 @@ fn process_attack_to_do(u: &mut Universe, cid: CommandId) -> bool {
         let mut attack = true;
         if !interceptor {
             if target.is_none() {
+                crate::universe::burst_stop(u, id);
                 target = attack_closest_opponent(u, id, &cmd.attack_targets);
                 set_target(u, id, target);
             }
@@ -2630,6 +2639,7 @@ fn process_attack_to_do(u: &mut Universe, cid: CommandId) -> bool {
                 let rate = if single { tw.fighter_single_check_rate[tac] } else { tw.fighter_pair_check_rate[tac] };
                 let paired = !single;
                 if target.is_none() {
+                    crate::universe::burst_stop(u, id);
                     match find_new_threatening_target(u, id, &cmd.attack_targets, None) {
                         None => {
                             target = attack_closest_opponent(u, id, &cmd.attack_targets);
@@ -2847,6 +2857,9 @@ fn process_passive_attack_to_do(u: &mut Universe, cid: CommandId) -> bool {
     let cmd = u.commands.get(cid).expect("command").clone();
     let targets: Vec<ShipId> = cmd.attack_targets.iter().copied().filter(|&t| crate::target::exists(u, t)).collect();
     if targets.is_empty() || !ships_in_passive_attack_range(u, &cmd.selection, &targets) {
+        for &id in &cmd.selection {
+            crate::universe::burst_stop(u, id);
+        }
         return true;
     }
     let rotate = !matches!(cmd.order, order::MOVE | order::DOCK);
@@ -2854,6 +2867,7 @@ fn process_passive_attack_to_do(u: &mut Universe, cid: CommandId) -> bool {
     for &id in &cmd.selection {
         let mut t = u.ships.ship(id).attack.target.filter(|&t| crate::target::exists(u, t));
         if t.is_none() {
+            crate::universe::burst_stop(u, id);
             t = attack_closest_opponent(u, id, &targets);
             let s = u.ships.ship_mut(id);
             s.attack.target = t;

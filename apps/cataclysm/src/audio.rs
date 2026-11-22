@@ -664,6 +664,12 @@ impl Audio {
                         self.system.play_event(Some(&emitter), ev, slot);
                     }
                 }
+                // `soundEventBurstStop`: the ship's burst or beam loop ends.
+                SimEvent::BurstStop { ship } => {
+                    if let Some(slot) = self.ships.get_mut(ship) {
+                        self.system.stop_burst(slot);
+                    }
+                }
                 SimEvent::BulletHit { .. } if !stand_ins => {}
                 SimEvent::BulletHit {
                     ship,

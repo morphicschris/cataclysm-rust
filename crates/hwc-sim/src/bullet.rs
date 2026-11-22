@@ -292,6 +292,12 @@ pub fn update_all(u: &mut Universe) {
             energy_homing(u, bid);
         }
         if update_pos_vel(u, bid) {
+            // An ion beam that ends stops its ship's beam loop (`soundEventBurstStop`).
+            if let Some((owner, true)) = u.bullets.get(bid).map(|b| (b.owner, b.weapon == weapon::ION)) {
+                if let Some(o) = owner.filter(|&o| u.ships.get(o).is_some()) {
+                    crate::universe::burst_stop(u, o);
+                }
+            }
             crate::effects::bullet_expired(u, bid);
             // `pointExplosionInSpace` with the burst radius, for the damage scaled by the
             // upgrades of the bullet's type (`suGetUpgradeMultiplier`).

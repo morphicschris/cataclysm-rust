@@ -121,8 +121,18 @@ fn damage_slowdown(health: f32, max_health: f32, base: Ext) -> Ext {
     }
 }
 
-/// `gunCanShoot` (0x485920).
+/// `gunCanShoot` (0x485920). A burst that has run its time stops the ship's burst loop
+/// (`soundEventBurstStop`).
 pub fn can_shoot(u: &mut Universe, id: ShipId, gi: usize) -> bool {
+    let mut stop_burst = false;
+    let r = can_shoot_inner(u, id, gi, &mut stop_burst);
+    if stop_burst {
+        crate::universe::burst_stop(u, id);
+    }
+    r
+}
+
+fn can_shoot_inner(u: &mut Universe, id: ShipId, gi: usize, stop_burst: &mut bool) -> bool {
     let statics = u.statics.clone();
     let now = u.total_time_elapsed;
     let cmd = u.ships.ship(id).command.and_then(|c| u.commands.get(c)).map(|c| (c.attributes, c.formation.formation_type));
@@ -152,6 +162,7 @@ pub fn can_shoot(u: &mut Universe, id: ShipId, gi: usize) -> bool {
                 gun.burst_state = burst::COOLOFF;
                 gun.burst_start_time = now;
                 s.burst_firing = false;
+                *stop_burst = true;
                 if ld(now) - ld(gun.burst_start_time) > ld(gun.use_burst_wait_time) {
                     gun.burst_state = burst::READY;
                     restart = true;
