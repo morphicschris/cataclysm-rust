@@ -404,6 +404,37 @@ impl Stage {
                         u.ships.ship_mut(id).beast.timer = if flag_arg(arg) != 0 { st(ld(now) + 4.0) } else { 0.0 };
                     }
                 }
+                Action::Mimic(arg) => {
+                    // `nisMimic` (0x4d13d0): the Mimic takes the shape of a ship type (as
+                    // player 1's), or drops its disguise for type 2 (`sMimic`).
+                    let name = arg.split_whitespace().next().unwrap_or("");
+                    if let (Some(id), Some(t)) = (ship, ShipType::from_name(name)) {
+                        if t.index() == 2 {
+                            hwc_sim::ships::mimic::end_disguise(u, id, false);
+                        } else {
+                            hwc_sim::ships::mimic::disguise_as_ship_type(u, id, t.index() as i32, 1);
+                        }
+                    }
+                }
+                Action::OpenSlipgate => {
+                    // `nisOpenSlipgate` (0x4cb4e0): `SlipgateOpen` on the object.
+                    if let Some(id) = ship {
+                        hwc_sim::ships::slipgate::open(u, id);
+                    }
+                }
+                Action::CloseSlipgate => {
+                    // `nisCloseSlipgate` (0x4cb500): `SlipgateCloseBoth`, the gate closing, and
+                    // its partner unless the gate is the NIS's own.
+                    if let Some(id) = ship {
+                        use hwc_sim::ships::slipgate::{gate_state, partner, set_effect_state};
+                        set_effect_state(u, id, gate_state::CLOSING);
+                        if u.ships.ship(id).flags & sof::NIS_SHIP == 0 {
+                            if let Some(p) = partner(u, id) {
+                                set_effect_state(u, p, gate_state::CLOSING);
+                            }
+                        }
+                    }
+                }
                 Action::HaltAttack => {
                     if let Some(id) = ship {
                         hwc_sim::command::remove_ships_from_doing_stuff(u, &[id]);

@@ -125,7 +125,10 @@ fn warp_fleet_starts_mission4() {
     let c = Carry::warp(d.statics.clone(), d.tweaks.clone(), &src, 4).expect("warp.script level 4");
     assert_eq!(c.mission, 3);
     assert_eq!(c.resource_units, 5000);
-    assert!(c.fleet.iter().any(|f| f.ship_type == ShipType::dEcclesiam));
+    // warp.script lists the Clee-San twice for level 4: one comes (two with warp_original).
+    assert_eq!(c.fleet.iter().filter(|f| f.ship_type == ShipType::dEcclesiam).count(), 1);
+    let o = Carry::warp_original(d.statics.clone(), d.tweaks.clone(), &src, 4).expect("warp.script level 4");
+    assert_eq!(o.fleet.iter().filter(|f| f.ship_type == ShipType::dEcclesiam).count(), 2);
     let mut run = start(d, 4, Some(&c));
     for _ in 0..16 * 30 {
         run.step();

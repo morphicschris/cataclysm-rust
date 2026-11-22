@@ -1155,7 +1155,21 @@ impl Carry {
     /// technologies, as if the previous mission had just ended. The original puts the ships in
     /// a military parade around the mothership before they jump; the parade is not modelled, so
     /// the ships are lined up beside it.
+    ///
+    /// `warp.script` lists the Clee-San (`dEcclesiam`) twice for level 4, so the original's warp
+    /// starts Mission 4 with two of them; here the fleet gets one. [`Carry::warp_original`] keeps
+    /// the script's list as it is.
     pub fn warp(statics: std::sync::Arc<crate::statics::StaticWorld>, tweaks: crate::tunables::SimTweaks, src: &dyn crate::statics::DataSource, mission: u32) -> Option<Carry> {
+        Self::warp_with(statics, tweaks, src, mission, false)
+    }
+
+    /// [`Carry::warp`] with `warp.script`'s ships exactly as listed (the original's two
+    /// Clee-Sans in Mission 4).
+    pub fn warp_original(statics: std::sync::Arc<crate::statics::StaticWorld>, tweaks: crate::tunables::SimTweaks, src: &dyn crate::statics::DataSource, mission: u32) -> Option<Carry> {
+        Self::warp_with(statics, tweaks, src, mission, true)
+    }
+
+    fn warp_with(statics: std::sync::Arc<crate::statics::StaticWorld>, tweaks: crate::tunables::SimTweaks, src: &dyn crate::statics::DataSource, mission: u32, as_listed: bool) -> Option<Carry> {
         let lines = crate::level::read_lines(src, "warp.script")?;
         let (mut rus, mut ships, mut techs) = (0, Vec::<(ShipType, i32)>::new(), Vec::new());
         let mut level = 0u32;
@@ -1173,6 +1187,19 @@ impl Carry {
                 "tech" if level == mission => techs.push(v),
                 _ => {}
             }
+        }
+        if !as_listed {
+            // The Clee-San is one ship of the story.
+            let mut seen = false;
+            ships.retain_mut(|(t, n)| {
+                if *t != ShipType::dEcclesiam {
+                    return true;
+                }
+                let keep = !seen && *n > 0;
+                seen |= keep;
+                *n = (*n).min(1);
+                keep
+            });
         }
         let mut u = Universe::new(statics, tweaks, &[crate::statics::ShipRace::Somtaaw, crate::statics::ShipRace::Taiidan]);
         u.single_player = true;

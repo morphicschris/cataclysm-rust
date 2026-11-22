@@ -2491,3 +2491,57 @@ fn a_recorded_game_plays_back() {
     assert_eq!(hwc_sim::orders::sync_checksum(u), sum, "the same game");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The two Cataclysm-only NIS events of NIS 7 (before Mission 12) and NIS 9 (before Mission 15):
+/// `mimic` (`nisMimic`) makes the cutscene's Mimic take on another ship's shape and drop it again,
+/// and `openSlipgate` (`SlipgateOpen`) opens the gate the fleet comes through. (NIS 9 writes
+/// its close as `closeslipgate`, which the original's case-sensitive parser skips, so the gate
+/// stays open, as it does there.)
+/// `cargo test --release -p cataclysm nis_mimic_and_slipgate -- --ignored --nocapture`
+#[test]
+#[ignore = "long: plays NIS 7 and NIS 9"]
+fn nis_mimic_and_slipgate() {
+    use hwc_sim::ships::slipgate::{gate_state, is_slipgate_type, state};
+    let Some(mut rig) = rig() else {
+        eprintln!("skipped: HWC_GAME_DIR or a GPU adapter missing");
+        return;
+    };
+    for (mission, nis) in [(12u32, 7u32), (15, 9)] {
+        let mut l = rig.loading(mission, true);
+        l.loader.play_nislets = false;
+        let mut game = rig.load(l);
+        let g = &mut *game;
+        rig.frames_until(g, 16 * 20, "the NIS starting", |g| g.nis.is_some());
+        let (mut disguised, mut undisguised_after, mut opened, mut closed_after) = (false, false, false, false);
+        let mut frames = 0;
+        while g.nis.is_some() {
+            rig.frame(g);
+            frames += 1;
+            assert!(frames < 16 * 400, "NIS {nis} never ended");
+            let u = g.world.universe();
+            let mimics: Vec<_> = u.ships.iter().filter(|s| s.ship_type == hwc_sim::statics::ShipType::sMimic).map(|s| s.id).collect();
+            let now = mimics.iter().any(|&m| hwc_sim::ships::mimic::is_disguised(u, m));
+            if now && !disguised {
+                eprintln!("NIS {nis}: a Mimic disguised at {:.1} s", g.nis.as_ref().map_or(0.0, |n| n.player.time));
+            }
+            undisguised_after |= disguised && !now;
+            disguised |= now;
+            let gates: Vec<u8> = u.ships.iter().filter(|s| is_slipgate_type(s.ship_type)).map(|s| state(u, s.id)).collect();
+            if now && !disguised {
+                rig.shot(g, &format!("41_nis{nis}_mimic_disguised"));
+            }
+            let open = gates.iter().any(|&s| s == gate_state::OPEN || s == gate_state::OPENING);
+            if open && !opened {
+                eprintln!("NIS {nis}: a slipgate opening at {:.1} s", g.nis.as_ref().map_or(0.0, |n| n.player.time));
+            }
+            closed_after |= opened && gates.iter().any(|&s| s == gate_state::CLOSING);
+            opened |= open;
+        }
+        eprintln!("NIS {nis}: mimic disguised {disguised} / dropped {undisguised_after}; slipgate opened {opened} / closing {closed_after}");
+        if nis == 7 {
+            assert!(disguised, "NIS 7's Mimic took a shape");
+        } else {
+            assert!(opened, "NIS 9's slipgate opened");
+        }
+    }
+}

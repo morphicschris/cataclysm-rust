@@ -1222,13 +1222,13 @@ impl KasRuntime for SimHost<'_> {
     }
 
     /// `kasfShipsBeastify` (0x493d10): infect the ships (by the originator's first ship); the
-    /// others are scuttled (self-destruct timers are not simulated).
+    /// others self-destruct.
     fn ships_beastify(&mut self, _cx: &Cx, ships: Ships, originator: Ships) {
         let sel = self.ships(ships);
         let Some(&by) = self.ships(originator).first() else { return };
         let rest = crate::ships::beast::kas_ships_beastify(self.u, &sel, by);
         if !rest.is_empty() {
-            self.log(LogKind::Flow, format!("ShipsBeastify: {} ships scuttled (not simulated)", rest.len()));
+            self.log(LogKind::Flow, format!("ShipsBeastify: {} ships scuttled", rest.len()));
         }
     }
 

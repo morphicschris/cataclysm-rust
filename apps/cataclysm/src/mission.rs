@@ -178,7 +178,7 @@ impl Loader {
             None => {
                 let statics = self.statics.clone().expect("statics");
                 let tweaks = self.tweaks.clone().expect("tweaks");
-                Carry::warp(statics, tweaks, assets, self.mission)
+                warp_fleet(statics, tweaks, assets, self.mission)
                     .map(Some)
                     .ok_or_else(|| format!("no warp fleet for mission {}", self.mission))
             }
@@ -303,7 +303,7 @@ impl Loader {
         }
         let carry = match self.carry.take() {
             Some(c) => c,
-            None => Carry::warp(statics.clone(), tweaks.clone(), assets, self.mission)
+            None => warp_fleet(statics.clone(), tweaks.clone(), assets, self.mission)
                 .ok_or_else(|| format!("no warp fleet for mission {}", self.mission))?,
         };
         MissionRun::start_campaign(statics, tweaks, assets, script, config, &carry)
@@ -333,5 +333,20 @@ mod tests {
         assert_eq!(level_presentation(&level).0.as_deref(), Some("NIS03"));
         level.unmodelled[0].1 = "Mission06, 140".into();
         assert_eq!(background_turn(&level), [140.0, 0.0]);
+    }
+}
+
+/// The `warp.script` fleet for a mission started directly: one Clee-San in Mission 4, or with
+/// `HWC_WARP_ORIGINAL=1` the script's list as the original reads it (two).
+fn warp_fleet(
+    statics: std::sync::Arc<hwc_sim::statics::StaticWorld>,
+    tweaks: hwc_sim::SimTweaks,
+    src: &dyn hwc_sim::statics::DataSource,
+    mission: u32,
+) -> Option<Carry> {
+    if std::env::var("HWC_WARP_ORIGINAL").is_ok_and(|v| v == "1") {
+        Carry::warp_original(statics, tweaks, src, mission)
+    } else {
+        Carry::warp(statics, tweaks, src, mission)
     }
 }

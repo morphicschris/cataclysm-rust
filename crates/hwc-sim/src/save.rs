@@ -45,7 +45,7 @@ pub const MAGIC: [u8; 8] = *b"HWCSAVE\0";
 /// removed, reordered or retyped). A field added at version `n` is read with `added_in_<n>`
 /// ([`added_in_2`]), so files of older versions still load with the field at its default;
 /// files of a newer version, or older ones whose shape is not known, are refused.
-pub const FORMAT_VERSION: u32 = 18;
+pub const FORMAT_VERSION: u32 = 19;
 
 /// The oldest version still read.
 pub const OLDEST_VERSION: u32 = 1;
@@ -264,6 +264,12 @@ pub fn added_in_17<'de, D: serde::Deserializer<'de>, T: Deserialize<'de> + Defau
 /// [`added_in`] for shape 18 (the roving defence: the moves' distress interrupt).
 pub fn added_in_18<'de, D: serde::Deserializer<'de>, T: Deserialize<'de> + Default>(d: D) -> Result<T, D::Error> {
     added_in(18, d)
+}
+
+/// [`added_in`] for shape 19 (the computer player's salvage depot, `SetAIDepotShip`; the RUs
+/// players gave each other).
+pub fn added_in_19<'de, D: serde::Deserializer<'de>, T: Deserialize<'de> + Default>(d: D) -> Result<T, D::Error> {
+    added_in(19, d)
 }
 
 fn current<T>(f: impl FnOnce(&Relink) -> T) -> T {

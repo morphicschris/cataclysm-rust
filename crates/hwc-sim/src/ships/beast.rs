@@ -308,8 +308,8 @@ pub fn convert_ship_to_player(u: &mut Universe, old: ShipId, new_type: ShipType,
 }
 
 /// `kasfShipsBeastify` (0x493d10): the mission infects the ships that can be infected (by
-/// `by`, the first ship of its second team). Returns the others, which the original scuttles
-/// (`clScuttle` sets their self-destruct timers; not simulated).
+/// `by`, the first ship of its second team); the others self-destruct (`clScuttle`). Returns
+/// the scuttled ships.
 pub fn kas_ships_beastify(u: &mut Universe, ships: &[ShipId], by: ShipId) -> Vec<ShipId> {
     let mut scuttle = Vec::new();
     for &s in ships {
@@ -322,6 +322,7 @@ pub fn kas_ships_beastify(u: &mut Universe, ships: &[ShipId], by: ShipId) -> Vec
             infect_ship(u, s, by);
         }
     }
+    crate::command::cl_scuttle(u, &scuttle);
     scuttle
 }
 

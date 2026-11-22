@@ -126,11 +126,12 @@ macro_rules! ai_ui_methods {
 
         /// `kasfSetAIDepotShip` (0x495a80): `salvSetGlobal` with the selection's first ship,
         /// the depot single-player salvagers of the computer player tow their targets to
-        /// (when it accepts them). The salvage code has no field for it yet: logged.
+        /// (when it accepts them).
         fn set_ai_depot_ship(&mut self, _cx: &Cx, p_ship: Ships) {
             let first = self.ships(p_ship).first().copied();
+            self.u.ai_depot = first;
             let what = first.and_then(|id| self.u.ships.get(id).map(|s| format!("{:?} {id:?}", s.ship_type))).unwrap_or_else(|| "none".into());
-            self.log(LogKind::Flow, format!("SetAIDepotShip: AI salvage depot = {what} (not modelled)"));
+            self.log(LogKind::Flow, format!("SetAIDepotShip: AI salvage depot = {what}"));
         }
 
         /// `kasfSetCurrentMimicItem` (0x493530): adds the ship type to a disguise menu (item

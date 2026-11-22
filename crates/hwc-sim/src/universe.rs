@@ -246,6 +246,10 @@ pub struct Universe {
     /// The multiplayer computer players.
     #[serde(default, deserialize_with = "crate::save::added_in_10")]
     pub ai: crate::ai::AiState,
+    /// `salvSetGlobal` (0x8fcbf0, KAS `SetAIDepotShip`): in single player, the depot the
+    /// computer player's salvagers tow their prizes to when it takes them.
+    #[serde(default, deserialize_with = "crate::save::added_in_19")]
+    pub ai_depot: Option<ShipId>,
 }
 
 impl Universe {
@@ -310,6 +314,7 @@ impl Universe {
             nebulae: Default::default(),
             mp: Default::default(),
             ai: Default::default(),
+            ai_depot: None,
         };
         crate::base::init(&mut u);
         u

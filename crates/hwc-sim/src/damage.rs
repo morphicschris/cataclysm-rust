@@ -193,10 +193,34 @@ fn bullet_collided_inner(u: &mut Universe, apply: bool, tid: ShipId, bid: crate:
     }
 }
 
+/// Badly damaged evasive ships head home to dock (0x525030, first thing in
+/// `ApplyDamageToTarget`, on the health before the hit): an evasive ship that can dock (not a
+/// mothership, component or externally built ship, not disabled), is not a swarmer nor
+/// `flags2 & 2`, and is under a third of its health, is ordered to dock with the nearest ship
+/// that takes it, unless it is docking already.
+fn evasive_retreat(u: &mut Universe, id: ShipId) {
+    let Some(s) = u.ships.get(id) else { return };
+    let Some(stat) = u.statics.ship(s.ship_type) else { return };
+    if s.base.disabled || s.ship_type == ShipType::sSwarmer || s.flags2 & crate::object::flags2::FORCE_IMPACTABLE != 0 || s.tactics != crate::object::tactics::EVASIVE {
+        return;
+    }
+    if matches!(stat.ship_class, Some(ShipClass::Mothership) | Some(ShipClass::Component)) || stat.external_build {
+        return;
+    }
+    if !(ld(stat.health.one_over_max_health) * ld(s.health) < ld(f32::from_bits(0x3eaa_7efa))) {
+        return;
+    }
+    if s.command.and_then(|c| u.commands.get(c)).is_some_and(|c| c.order == crate::command::order::DOCK) {
+        return;
+    }
+    crate::dock::cl_dock(u, &[id], crate::dock::purpose::DOCK, None);
+}
+
 /// `ApplyDamageToTarget` (0x541310) for ships: takes `damage` off the health and, when that
 /// kills the ship, credits the killer and puts the ship on the death list. Returns whether the
 /// ship died now.
 pub fn apply_damage_to_target(u: &mut Universe, tid: ShipId, damage: f32, bullet_type: i32, how: i32, who: i32, killer: Option<ShipId>) -> bool {
+    evasive_retreat(u, tid);
     let statics = u.statics.clone();
     // A mothership's own module (a component flagged `SOF_MODULE`) passes the damage to the
     // ship it is clamped to: the modules a mothership starts with never die on their own.
@@ -214,7 +238,6 @@ pub fn apply_damage_to_target(u: &mut Universe, tid: ShipId, damage: f32, bullet
     let Some(stat) = statics.ship(s.ship_type) else { return false };
     let old = s.health;
     let alive = s.flags & sof::DEAD == 0;
-    // (Evasive ships retreating to dock when badly damaged need a dock target; not modelled.)
     if s.flags2 & 4 != 0 {
         return false;
     }
@@ -524,6 +547,10 @@ fn retire_dead_ship(u: &mut Universe, id: ShipId, fow_now: bool) {
         let class = u.statics.ship(s.ship_type).and_then(|st| st.ship_class);
         let (owner, t, how, who) = (s.player, s.ship_type, s.how_did_i_die, s.who_killed_me);
         u.base.stats.ship_died(owner, t, class, how, who);
+    }
+    // The computer player's salvage depot is gone (`salvGetGlobal` / `salvSetGlobal(NULL)`).
+    if u.ai_depot == Some(id) {
+        u.ai_depot = None;
     }
     let Some(s) = u.ships.get_mut(id) else { return };
     s.posinfo.force = Vector::ZERO;

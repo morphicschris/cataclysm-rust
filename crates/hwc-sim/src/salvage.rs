@@ -777,7 +777,10 @@ fn special_target(u: &mut Universe, ship: ShipId, _cid: CommandId, targets: &[Sh
                 u.ships.ship_mut(ship).base.salvage.latching = false;
                 command::cl_halt(u, &[t]);
             }
-            let depot = find_depot(u, ship, t);
+            // In single player the computer player's salvagers tow to the depot the mission
+            // named (`SetAIDepotShip`) when it takes the prize.
+            let ai_depot = u.ai_depot.filter(|&d| u.single_player && player == 1 && u.ships.get(d).is_some() && depot_can_accept(u, d, t));
+            let depot = ai_depot.or_else(|| find_depot(u, ship, t));
             for s in docked_salvagers(u, t) {
                 u.ships.ship_mut(s).base.salvage.depot = depot;
             }

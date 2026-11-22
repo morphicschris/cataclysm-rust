@@ -80,6 +80,48 @@ Found while checking, not ported: the per-ship part of `soundEventUpdate` (0x517
 ambient, damage and the special loops in `SOUNDEVENT +0x10`, which `RammingFrigateSetState` stops
 when it starts pushing) has no port, so no ship has engine sounds.
 
+## Done in the fourth pass (the gap audit's list)
+
+- Attacking on the move (`ChangeOrderToMove` 0x441ba0): a capital ship or formation told to move
+  while attacking keeps its targets (`COMMAND_MASK_ATTACKING_AND_MOVING`), flies its waypoints
+  and fires as it goes (`processAttackToDo` runs `processMoveToDo` and uses
+  `CustShipAttackPassive`). Strike craft and `cantMoveAndAttack` ships in the group take a plain
+  move. When the attack ends, or every `CHECK_ATTACKMOVE_TO_MOVE` frames once the first target is
+  past `movingAttackTurnsIntoMoveCommandDistance`, the leader is flagged
+  `SPECIAL_AttackMoveCancel` and the command becomes a plain move to where it was heading (a
+  formation whose leader has arrived halts). As in the original, a group that is not in
+  formation is first split into one command per ship, so only one of them keeps attacking on the
+  move; `clMoveThese`'s own attack-move loop is dead code in Cataclysm (it fills a selection it
+  never uses). Test `attack_move::capital_ships_keep_firing_while_moving`.
+- Strike craft out of targets: `processAttackToDo` starts the holding pattern; outside a
+  formation `clHoldingPattern` (0x446ff0) breaks them into deltas of up to 11 per class, which
+  take up again what they were guarding or passively attacking. Test
+  `attack_move::strike_craft_fly_a_holding_pattern`.
+- `tacticsCheckGuardConditionsDuringAttack` (0x5243b0) in both attack routines: a guarding
+  command whose centre drifts past `tacticsGuardReturnToGuardingDistance` from what it guards
+  ends its attack.
+- Evasive ships retreat to dock (0x525030, first thing in `ApplyDamageToTarget`): under a third
+  of their health, if they can dock.
+- `pickMultipleAttackTargets`: a frigate whose target is a corvette shares its guns between it
+  and the first other target only.
+- `kasfShipsBeastify` scuttles the ships the Beast cannot infect (`clScuttle`).
+- `kasfSetAIDepotShip` (Missions 2, 10, 12): `salvSetGlobal`; in single player the computer
+  player's salvagers tow to that depot when it takes the prize (`salvSpecialTarget`), cleared when
+  the depot dies. Saved (`Universe.ai_depot`, save version 19). Test
+  `attack_move::computer_salvagers_tow_to_the_mission_depot`.
+- NIS `mimic` (`nisMimic`: `MimicDisguiseAsShipType` as player 1, or `MimicEndDisguise` for type
+  2), `openSlipgate` (`SlipgateOpen`) and `closeSlipgate` (`SlipgateCloseBoth`). NIS 9 writes its
+  close as `closeslipgate`, which the case-sensitive parser skips, so its gate stays open as in the
+  original. Test `campaign_shots::nis_mimic_and_slipgate` (`--ignored`).
+- Mission 4 started directly: `warp.script` lists the Clee-San twice for level 4, so the original's
+  warp makes two. `Carry::warp` now gives one; `Carry::warp_original` (or `HWC_WARP_ORIGINAL=1`
+  in the game) keeps the list as it is.
+
+Checked and not gaps: `tacticsShipDied` and the retaliation list (`AttackMemory`, 0xa07f00) are
+never filled in Cataclysm, so there is nothing to port. HW1's evasive retreat in
+`ApplyDamageToTarget` is the 0x525030 check above. Still open from that list: the fog-of-war
+target check at the top of `processAttackToDo` (every target counts as visible here).
+
 ## Still open
 
 Nothing on the list from the original audit. Two things are knowingly left:

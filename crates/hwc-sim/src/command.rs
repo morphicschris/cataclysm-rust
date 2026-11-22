@@ -537,8 +537,10 @@ pub fn cl_move_these(u: &mut Universe, selection: &[ShipId], mode: u32, from: Ve
             change_order_to_move(u, cid, mode, from, waypoints);
             return;
         }
-        // (Ships attacking with a single waypoint keep attacking while moving; attacks are not
-        // modelled.)
+        // Here Cataclysm loops over the ships attacking with a single waypoint, meaning to move
+        // them while attacking (HW1's attack-move), but it hands clAttackThese/clMoveThese a
+        // selection it never fills, so the loop does nothing; the attack-move happens in
+        // ChangeOrderToMove instead.
     }
     remove_ships_from_doing_stuff(u, selection);
     if selection.len() < 2 {
@@ -569,12 +571,8 @@ pub fn cl_move_these(u: &mut Universe, selection: &[ShipId], mode: u32, from: Ve
 /// `ChangeOrderToMove` (0x441ba0).
 pub fn change_order_to_move(u: &mut Universe, cid: CommandId, mode: u32, from: Vector, waypoints: &[Vector]) {
     let Some(cmd) = u.commands.get(cid) else { return };
-    let (was_attack, was_passive) = (cmd.order == order::ATTACK, cmd.attributes & attr::PASSIVE_ATTACKING != 0);
-    if was_passive {
+    if cmd.attributes & attr::PASSIVE_ATTACKING != 0 {
         clear_passive_attacking(u, cid);
-    }
-    if was_attack {
-        free_last_order(u, cid);
     }
     let Some(cmd) = u.commands.get_mut(cid) else { return };
     cmd.attributes &= !(attr::PROTECTING | attr::PASSIVE_ATTACKING);
@@ -591,6 +589,17 @@ pub fn change_order_to_move(u: &mut Universe, cid: CommandId, mode: u32, from: V
             cl_move_these(u, &[first], mode, from, &wps, true);
             k += 1;
         }
+    }
+    // An attacking command keeps attacking on the move (`COMMAND_MASK_ATTACKING_AND_MOVING`):
+    // strike craft and ships that cannot move and attack at once are split off with a plain move
+    // (in their formation, if the command had one), the rest keep their targets and fly the
+    // waypoints firing as they go. A leader flagged `SPECIAL_AttackMoveCancel` (the attack has
+    // ended or the targets were left behind) takes a plain move instead.
+    if u.commands.get(cid).is_some_and(|c| c.order == order::ATTACK) && attack_move(u, cid, mode, from, waypoints) {
+        return;
+    }
+    if u.commands.get(cid).is_some_and(|c| c.order != order::MOVE) {
+        free_last_order(u, cid);
     }
     let Some(cmd) = u.commands.get_mut(cid) else { return };
     if cmd.order != order::MOVE {
@@ -613,6 +622,61 @@ pub fn change_order_to_move(u: &mut Universe, cid: CommandId, mode: u32, from: V
         s.move_from = s.posinfo.position;
     }
     prepare_ships(u, cid);
+}
+
+/// Strike craft (`CLASS_Fighter`, `CLASS_Corvette`) and `cantMoveAndAttack` ships: they take a
+/// plain move when their attack command is moved.
+fn cant_attack_move(u: &Universe, id: ShipId) -> bool {
+    use crate::statics::ShipClass;
+    u.statics.ship(u.ships.ship(id).ship_type).is_some_and(|s| matches!(s.ship_class, Some(ShipClass::Fighter) | Some(ShipClass::Corvette)) || s.cant_move_and_attack)
+}
+
+/// The attack branch of `ChangeOrderToMove` (0x441daf..0x4420c7). True when the command now
+/// attacks while moving; false for a plain move.
+fn attack_move(u: &mut Universe, cid: CommandId, mode: u32, from: Vector, waypoints: &[Vector]) -> bool {
+    let cmd = u.commands.get(cid).expect("command").clone();
+    let split: Vec<ShipId> = cmd.selection.iter().copied().filter(|&id| cant_attack_move(u, id)).collect();
+    if split.len() == cmd.selection.len() {
+        return false;
+    }
+    if !split.is_empty() {
+        remove_ships_from_doing_stuff(u, &split);
+        cl_move_these(u, &split, mode, from, waypoints, false);
+        if cmd.attributes & attr::FORMATION != 0 {
+            cl_formation(u, &split, cmd.formation.formation_type);
+        }
+    }
+    let Some(sel) = u.commands.get(cid).map(|c| c.selection.clone()).filter(|s| !s.is_empty()) else { return true };
+    let leader = sel[0];
+    if u.ships.ship(leader).special_flags & special::ATTACK_MOVE_CANCEL != 0 {
+        u.ships.ship_mut(leader).special_flags &= !special::ATTACK_MOVE_CANCEL;
+        return false;
+    }
+    let c = u.commands.get_mut(cid).expect("command");
+    c.attributes |= attr::ATTACKING_AND_MOVING;
+    c.waypoint_index = 0;
+    c.waypoint_mode = mode;
+    c.waypoints = waypoints[..waypoints.len().min(MAX_WAYPOINTS)].to_vec();
+    for &id in &sel {
+        init_ship_ai(u, id);
+    }
+    calculate_move_to_points(u, &sel, from, waypoints[0]);
+    for &id in &sel {
+        let s = u.ships.ship_mut(id);
+        s.move_from = s.posinfo.position;
+    }
+    prepare_ships(u, cid);
+    true
+}
+
+/// `SPECIAL_AttackMoveCancel` and a plain move to where the leader was heading: the end of an
+/// attack on the move (`clProcess`).
+fn cancel_attack_move(u: &mut Universe, cid: CommandId) {
+    let leader = u.commands.get(cid).expect("command").selection[0];
+    let s = u.ships.ship_mut(leader);
+    s.special_flags |= special::ATTACK_MOVE_CANCEL;
+    let (from, to) = (s.move_from, s.move_to);
+    change_order_to_move(u, cid, waypoint_mode::ONCE, from, &[to]);
 }
 
 /// `processMoveToDo` (0x43f780) for one ship of a move command. Returns true when the ship
@@ -866,9 +930,10 @@ pub fn cl_halt(u: &mut Universe, selection: &[ShipId]) {
     prepare_ships(u, cid);
 }
 
-/// The end of an attack order: a command that was moving resumes its waypoints, the rest
-/// fall idle.
-fn finish_attack(u: &mut Universe, cid: CommandId) {
+/// The end of an attack order: a command that was moving resumes its waypoints, one attacking
+/// on the move flies on to where it was heading (a formation only while its leader has not
+/// arrived), the rest fall idle.
+fn finish_attack(u: &mut Universe, cid: CommandId, formation: bool) {
     let resume = u.commands.get_mut(cid).and_then(|c| c.resume_move.take());
     match resume {
         Some((mode, wps, index)) if !wps.is_empty() => {
@@ -879,11 +944,65 @@ fn finish_attack(u: &mut Universe, cid: CommandId) {
             change_order_to_move(u, cid, mode, from, &wps[i..]);
         }
         _ => {
+            let c = u.commands.get(cid).expect("command");
+            let moving = c.attributes & attr::ATTACKING_AND_MOVING != 0;
+            if moving && (!formation || u.ships.ship(c.selection[0]).ai_state_command == 0) {
+                cancel_attack_move(u, cid);
+                return;
+            }
             free_last_order(u, cid);
             if let Some(c) = u.commands.get_mut(cid) {
                 c.order = order::NULL;
             }
         }
+    }
+}
+
+/// An attack on the move whose targets are left behind (`clProcess`, every
+/// `CHECK_ATTACKMOVE_TO_MOVE` frames: the first target past `movingAttackTurnsIntoMoveCommandDistance`)
+/// turns into a plain move. A formation whose leader has already arrived halts instead.
+fn attack_move_left_behind(u: &mut Universe, cid: CommandId, formation: bool) {
+    let tw = &u.tweaks.combat;
+    let Some(c) = u.commands.get(cid) else { return };
+    if c.attributes & attr::ATTACKING_AND_MOVING == 0 || u.update_counter & tw.check_attackmove_to_move_rate != tw.check_attackmove_to_move_frame {
+        return;
+    }
+    // `getRangeToClosestTarget` (0x43cbe0) measures to the first target only, as in HW1.
+    let Some(&t) = c.attack_targets.first() else { return };
+    let (p, q) = (u.ships.ship(c.selection[0]).posinfo.position, target_pos(u, t));
+    let (dx, dy, dz) = (st(ld(p.x) - ld(q.x)), st(ld(p.y) - ld(q.y)), st(ld(p.z) - ld(q.z)));
+    let d2 = st(ld(dx) * ld(dx) + ld(dy) * ld(dy) + ld(dz) * ld(dz));
+    if d2 < tw.moving_attack_turns_into_move_command_distance {
+        return;
+    }
+    if !formation || u.ships.ship(c.selection[0]).ai_state_command == 0 {
+        cancel_attack_move(u, cid);
+        return;
+    }
+    // ChangeOrderToHalt, inlined.
+    let c = u.commands.get_mut(cid).expect("command");
+    if c.attributes & attr::PROTECTING != 0 {
+        c.attributes &= !attr::PROTECTING;
+        c.protect.clear();
+        if c.attributes & attr::FORMATION != 0 {
+            let t = c.formation.formation_type;
+            if (t == formation::kind::SPHERE && c.selection.len() > 1) || t == formation::kind::SENTINEL_SPHERE {
+                if t == formation::kind::SENTINEL_SPHERE {
+                    c.formation.formation_type = formation::kind::SENTINEL_WALL;
+                }
+                content_has_changed(u, cid);
+            }
+        }
+    }
+    if u.commands.get(cid).is_some_and(|c| c.attributes & attr::PASSIVE_ATTACKING != 0) {
+        clear_passive_attacking(u, cid);
+    }
+    let c = u.commands.get_mut(cid).expect("command");
+    c.attributes &= !attr::ATTACKING_AND_MOVING;
+    if c.order != order::MILITARY_PARADE {
+        free_last_order(u, cid);
+        u.commands.get_mut(cid).expect("command").order = order::HALT;
+        prepare_ships(u, cid);
     }
 }
 
@@ -996,15 +1115,7 @@ pub fn process_attack_to_do_in_formation(u: &mut Universe, cid: CommandId) -> bo
         }
         if strike_craft {
             // Strike craft fly a holding pattern, starting along the leader's heading.
-            let now = u.total_time_elapsed;
-            let dist = u.tweaks.combat.holding_pattern_path_distance;
-            let h = u.ships.ship(leader).heading();
-            let c = u.commands.get_mut(cid).expect("command");
-            c.holding_start_time = now;
-            c.turn_around_times = 0;
-            c.holding_pattern_vec = Vector::new(st(ld(dist) * ld(h.x)), st(ld(dist) * ld(h.y)), st(ld(dist) * ld(h.z)));
-            c.attributes |= attr::HOLDING_PATTERN;
-            strike_complete(u, leader);
+            start_holding_pattern(u, cid);
             return true;
         }
         if cmd.attributes != 0 {
@@ -1020,7 +1131,9 @@ pub fn process_attack_to_do_in_formation(u: &mut Universe, cid: CommandId) -> bo
         }
         return all;
     }
-    // (Guard conditions during the attack are not modelled.)
+    if guard_conditions_check(u, cid) {
+        return true;
+    }
     let counter = u.update_counter;
     let rate = u.tweaks.combat.multipletargets_retarget_rate;
     let sphere = matches!(cmd.formation.formation_type, formation::kind::SPHERE | formation::kind::SENTINEL_SPHERE);
@@ -1337,6 +1450,82 @@ fn process_holding_pattern(u: &mut Universe, cid: CommandId) -> bool {
     false
 }
 
+/// Strike craft out of targets start a holding pattern (`processAttackToDo`,
+/// `processAttackToDoInFormation`): the first leg runs along the leader's heading, from where
+/// each ship is now, and fleet command reports the strike done.
+fn start_holding_pattern(u: &mut Universe, cid: CommandId) {
+    let leader = u.commands.get(cid).expect("command").selection[0];
+    let now = u.total_time_elapsed;
+    let dist = u.tweaks.combat.holding_pattern_path_distance;
+    let h = u.ships.ship(leader).heading();
+    let c = u.commands.get_mut(cid).expect("command");
+    c.holding_start_time = now;
+    c.turn_around_times = 0;
+    c.holding_pattern_vec = Vector::new(st(ld(dist) * ld(h.x)), st(ld(dist) * ld(h.y)), st(ld(dist) * ld(h.z)));
+    c.attributes |= attr::HOLDING_PATTERN;
+    strike_complete(u, leader);
+}
+
+/// `clHoldingPattern` (0x446ff0): strike craft whose attack ended outside a formation are
+/// broken into delta formations of up to 11 ships of one class (fighters, corvettes, then the
+/// rest), which take up again what the command was guarding or passively attacking.
+fn cl_holding_pattern(u: &mut Universe, cid: CommandId) {
+    use crate::statics::ShipClass;
+    const MAX_GROUP: usize = 11;
+    let cmd = u.commands.get(cid).expect("command").clone();
+    if cmd.attributes & attr::FORMATION != 0 {
+        return;
+    }
+    let passive = (cmd.attributes & attr::PASSIVE_ATTACKING != 0 && !cmd.attack_targets.is_empty()).then(|| cmd.attack_targets.clone());
+    let protect = (cmd.attributes & attr::PROTECTING != 0 && !cmd.protect.is_empty()).then(|| cmd.protect.clone());
+    let class = |u: &Universe, id: ShipId| u.statics.ship(u.ships.ship(id).ship_type).and_then(|s| s.ship_class);
+    let fighters: Vec<ShipId> = cmd.selection.iter().copied().filter(|&id| class(u, id) == Some(ShipClass::Fighter)).collect();
+    let corvettes: Vec<ShipId> = cmd.selection.iter().copied().filter(|&id| class(u, id) == Some(ShipClass::Corvette)).collect();
+    let others: Vec<ShipId> =
+        cmd.selection.iter().copied().filter(|&id| !matches!(class(u, id), Some(ShipClass::Fighter) | Some(ShipClass::Corvette))).collect();
+    for group in [fighters, corvettes, others] {
+        for chunk in group.chunks(MAX_GROUP) {
+            cl_formation(u, chunk, formation::kind::DELTA);
+            if let Some(t) = &passive {
+                cl_passive_attack(u, chunk, t);
+            }
+            if let Some(p) = &protect {
+                cl_protect(u, chunk, p);
+            }
+        }
+    }
+}
+
+/// `tacticsCheckGuardConditionsDuringAttack` (0x5243b0), every `tacticsGuardConditionCheckRate`
+/// frames for a guarding command on the attack: true (the attack is over, back to guarding)
+/// once the attackers' centre is more than `tacticsGuardReturnToGuardingDistance` from the
+/// centre of the ships they guard.
+fn guard_conditions_check(u: &Universe, cid: CommandId) -> bool {
+    let (rate, frame) = u.tweaks.combat.guard_check_rate_bits();
+    let Some(c) = u.commands.get(cid) else { return false };
+    if u.update_counter & rate != frame || c.attributes & attr::PROTECTING == 0 {
+        return false;
+    }
+    let centre = |ids: &[ShipId]| -> [Ext; 3] {
+        let mut sum = [ld(0.0); 3];
+        for &id in ids {
+            let p = target_pos(u, id);
+            sum = [sum[0] + ld(p.x), sum[1] + ld(p.y), sum[2] + ld(p.z)];
+        }
+        // The sums stay on the FPU stack; the reciprocal is stored as a float.
+        let inv = ld(st(ld(1.0) / hwc_math::fpu::fild_i32(ids.len() as i32)));
+        [sum[0] * inv, sum[1] * inv, sum[2] * inv]
+    };
+    if c.protect.is_empty() || c.selection.is_empty() {
+        return false;
+    }
+    let (a, g) = (centre(&c.selection), centre(&c.protect));
+    let (dx, dy, dz) = (g[0] - a[0], g[1] - a[1], g[2] - a[2]);
+    let d = u.tweaks.combat.tactics_guard_return_to_guarding_distance;
+    // (The original also stops the attackers' burst-fire sounds here.)
+    dx * dx + dy * dy + dz * dz > ld(st(ld(d) * ld(d)))
+}
+
 /// `clProcess` (0x447400) for the orders of this slice.
 /// Strike craft finished their attack: fleet command says so if they are the local player's.
 fn strike_complete(u: &mut Universe, leader: ShipId) {
@@ -1453,7 +1642,9 @@ pub fn cl_process(u: &mut Universe) {
                     let hold = u.tweaks.combat.hold_formation_during_battle[t] != 0 && cmd.selection.len() > 1;
                     let done = if hold { process_attack_to_do_in_formation(u, cid) } else { process_attack_to_do(u, cid) };
                     if done {
-                        finish_attack(u, cid);
+                        finish_attack(u, cid, true);
+                    } else {
+                        attack_move_left_behind(u, cid, true);
                     }
                 }
                 order::DOCK => {
@@ -1498,12 +1689,10 @@ pub fn cl_process(u: &mut Universe) {
         }
         match cmd.order {
             order::NULL => {
-                if cmd.attributes & attr::HOLDING_PATTERN != 0 {
-                    // (clHoldingPattern is not modelled: the ships just stop.)
-                    u.commands.get_mut(cid).expect("command").attributes &= !attr::HOLDING_PATTERN;
-                }
-                let attrs = u.commands.get(cid).map_or(0, |c| c.attributes);
-                if attrs == 0 {
+                let attrs = cmd.attributes;
+                if attrs != 0 && attrs & attr::HOLDING_PATTERN != 0 {
+                    cl_holding_pattern(u, cid);
+                } else if attrs == 0 {
                     for &id in &cmd.selection {
                         u.ships.ship_mut(id).command = None;
                     }
@@ -1523,7 +1712,9 @@ pub fn cl_process(u: &mut Universe) {
             }
             order::ATTACK => {
                 if process_attack_to_do(u, cid) {
-                    finish_attack(u, cid);
+                    finish_attack(u, cid, false);
+                } else {
+                    attack_move_left_behind(u, cid, false);
                 }
             }
             order::MOVE => {
@@ -2019,11 +2210,24 @@ fn pick_multiple_attack_targets(u: &mut Universe, id: ShipId, targets: &[ShipId]
     let Some(guns) = stat.guns.as_ref() else { return };
     let tgts: Vec<crate::target::Target> = targets.iter().map(|&t| crate::target::get(u, t).expect("attack target")).collect();
     let mut local: Vec<(Vector, f32)> = tgts.iter().map(|t| (s.rotinfo.coordsys.vec_mul(aiship::trajectory(&s, t)), 1.0f32)).collect();
+    // A frigate whose target is a corvette shares its guns between that corvette and the first
+    // other target only.
+    use crate::statics::ShipClass;
+    let class_of = |t: ShipId| u.ships.get(t).and_then(|x| statics.ship(x.ship_type)).and_then(|x| x.ship_class);
+    let only: Option<(ShipId, Option<ShipId>)> = match s.attack.target {
+        Some(t) if stat.ship_class == Some(ShipClass::Frigate) && t.is_ship() && class_of(t) == Some(ShipClass::Corvette) => {
+            Some((t, targets.iter().copied().find(|&o| o != t)))
+        }
+        _ => None,
+    };
     let mut picks = vec![None; guns.len()];
     for (gi, gs) in guns.iter().enumerate() {
         let mut best = f32::from_bits(0x6258_d727);
         let mut pick: Option<usize> = None;
         for (k, tg) in tgts.iter().enumerate() {
+            if only.is_some_and(|(a, b)| targets[k] != a && Some(targets[k]) != b) {
+                continue;
+            }
             let (lv, weight) = local[k];
             let d = Vector::new(st(ld(lv.x) - ld(gs.position.x)), st(ld(lv.y) - ld(gs.position.y)), st(ld(lv.z) - ld(gs.position.z)));
             let dist = st(fsqrt((ld(d.x) * ld(d.x) + ld(d.y) * ld(d.y)) + ld(d.z) * ld(d.z)));
@@ -2043,7 +2247,6 @@ fn pick_multiple_attack_targets(u: &mut Universe, id: ShipId, targets: &[ShipId]
             local[k].1 = st(ld(local[k].1) * ld(1.2f32));
         }
     }
-    // (Frigates attacking a corvette also consider a second target; not modelled.)
     u.ships.ship_mut(id).attack.multiple_targets = Some(picks);
 }
 
@@ -2328,7 +2531,10 @@ fn process_attack_to_do(u: &mut Universe, cid: CommandId) -> bool {
             let c = u.statics.ship(u.ships.ship(id).ship_type).and_then(|s| s.ship_class);
             matches!(c, Some(crate::statics::ShipClass::Fighter) | Some(crate::statics::ShipClass::Corvette))
         });
-        if !all_small && cmd.attributes == 0 {
+        if !all_small {
+            if cmd.attributes != 0 {
+                return true;
+            }
             let statics = u.statics.clone();
             let tw = u.tweaks.clone();
             let dt = u.phys_time_elapsed;
@@ -2339,11 +2545,21 @@ fn process_attack_to_do(u: &mut Universe, cid: CommandId) -> bool {
             }
             return all;
         }
-        // (Strike craft go into the holding pattern here; it is not modelled, they stop.)
-        strike_complete(u, cmd.selection[0]);
+        // Strike craft fly a holding pattern, starting along the leader's heading (`clProcess`
+        // breaks them into delta formations first, see [`cl_holding_pattern`]).
+        start_holding_pattern(u, cid);
         return true;
     }
-    // (Guard conditions during an attack and attacking while moving are not modelled.)
+    if guard_conditions_check(u, cid) {
+        return true;
+    }
+    // Attacking on the move: the ships fly their move and only fire (`CustShipAttackPassive`).
+    let moving = cmd.attributes & attr::ATTACKING_AND_MOVING != 0;
+    if moving {
+        for i in 0..cmd.selection.len() {
+            process_move_to_do(u, cid, true, i, false);
+        }
+    }
     let tw = u.tweaks.combat.clone();
     let counter = u.update_counter;
     let rnd = |u: &mut Universe| u.randy.random(hwc_math::random::RAN_GAME) & 0xff;
@@ -2479,7 +2695,11 @@ fn process_attack_to_do(u: &mut Universe, cid: CommandId) -> bool {
         }
         if attack {
             if let Some(t) = target.filter(|&t| crate::target::exists(u, t)) {
-                attack_or_kamikaze(u, id, t);
+                if moving {
+                    passive_or_kamikaze(u, id, t);
+                } else {
+                    attack_or_kamikaze(u, id, t);
+                }
             }
         }
         let s = u.ships.ship_mut(id);
